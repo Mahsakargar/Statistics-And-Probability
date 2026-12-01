@@ -112,7 +112,7 @@ def mk(data):
     values, counts = np.unique(data, return_counts=True)
     mode1 = values[counts == np.max(counts)]
 
-    # میانگین تعدیل شده (حذف 5 درصد ابتدا و انتها)
+    # میانگین تعدیل شده
     sort1 = np.sort(data)
 
     k = int(len(data) * 0.05)
@@ -134,6 +134,64 @@ def mk(data):
     print("میانگین تعدیل شده:", trim_mean)
 
     return min1, max1, mean1, median1, mode1, trim_mean
+
+# واریانس، انحراف معیار و شاخص‌های پراکندگی
+def vp(data):
+
+    data = np.array(data)
+
+    if len(data) == 0:
+        print("داده‌ای برای محاسبه وجود ندارد!")
+        return None
+
+    # واریانس و نحراف معیار جامعه
+    var1 = np.var(data, ddof=0)
+    std1 = np.sqrt(var1)
+
+    # واریانس و انحراف معیار نمونه
+    if len(data) > 1:
+        var2 = np.var(data, ddof=1)
+        std2 = np.sqrt(var2)
+    else:
+        var2 = None
+        std2 = None
+
+    # دامنه تغییرات
+    range1 = np.max(data) - np.min(data)
+
+    # دامنه میان چارکی
+    q1 = np.percentile(data, 25)
+    q3 = np.percentile(data, 75)
+    iqr = q3 - q1
+
+    # ضریب تغییرات
+    mean1 = np.mean(data)
+
+    if mean1 != 0:
+        cv1 = (std1 / mean1) * 100
+
+        if std2 is not None:
+            cv2 = (std2 / mean1) * 100
+        else:
+            cv2 = None
+    else:
+        cv1 = None
+        cv2 = None
+
+    # نمایش نتایج
+    print("\nشاخص‌های پراکندگی")
+    print(f"واریانس جامعه: {var1:.2f}")
+    print(f"واریانس نمونه: {var2:.2f}")
+    print(f"انحراف معیار جامعه: {std1:.2f}")
+    print(f"انحراف معیار نمونه: {std2:.2f}")
+    print(f"دامنه تغییرات: {range1:.2f}")
+    print(f"چارک اول: {q1:.2f}")
+    print(f"چارک سوم: {q3:.2f}")
+    print(f"دامنه میان چارکی: {iqr:.2f}")
+    print(f"ضریب تغییرات جامعه: {cv1:.2f}")
+    print(f"ضریب تغییرات نمونه: {cv2:.2f}")
+
+    return var1, var2, std1, std2, range1, q1, q3, iqr, cv1, cv2
 
 # برنامه اصلی
 cho = int(input(
@@ -158,5 +216,6 @@ else:
 if data is not None:
     tf(data)
     mk(data)
+    vp(data)
 
 #%%
