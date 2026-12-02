@@ -108,9 +108,13 @@ def mk(data):
     # میانه
     median1 = np.median(data)
 
-    # مد
+   # مد
     values, counts = np.unique(data, return_counts=True)
-    mode1 = values[counts == np.max(counts)]
+
+    if np.max(counts) == 1:
+        mode1 = "مد نداریم"
+    else:
+        mode1 = values[counts == np.max(counts)]
 
     # میانگین تعدیل شده
     sort1 = np.sort(data)
@@ -193,7 +197,82 @@ def vp(data):
 
     return var1, var2, std1, std2, range1, q1, q3, iqr, cv1, cv2
 
-# برنامه اصلی
+# شاخص‌های موقعیت (چارک ها و دهک ها)
+def mp(data):
+
+    data = np.array(data)
+    sort1 = np.sort(data)
+
+    # محاسبه چارک‌ها
+    q1 = np.percentile(sort1, 25)
+    q2 = np.percentile(sort1, 50)
+    q3 = np.percentile(sort1, 75)
+
+    # محاسبه دهک‌ها
+    d = np.percentile(sort1, np.arange(10, 100, 10))
+
+    print("\nشاخص‌های موقعیت")
+    print("چارک اول:", round(q1, 2))
+    print("چارک دوم:", round(q2, 2))
+    print("چارک سوم:", round(q3, 2))
+    print("\nدهک‌ها")
+
+    for i in range(len(d)):
+        print("دهک", i + 1, ":", round(d[i], 2))
+
+    return q1, q2, q3, d
+
+# شاخص‌های شکل توزیع
+def sh(data):
+
+    data = np.array(data)
+    mean1 = np.mean(data)
+
+    # محاسبه واریانس و انحراف معیار
+    var1 = np.var(data, ddof=0)
+    std1 = np.sqrt(var1)
+    if std1 == 0:
+        print("امکان محاسبه چولگی و کشیدگی وجود ندارد!")
+        return None
+
+    # محاسبه چولگی
+    skewness = np.mean(((data - mean1) / std1) ** 3)
+
+    # محاسبه کشیدگی
+    kurtosis = np.mean(((data - mean1) / std1) ** 4)
+
+    # کشیدگی اضافی
+    excess = kurtosis - 3
+
+    # نمایش نتایج
+    print("\nشاخص‌های شکل توزیع")
+
+    print("چولگی:", round(skewness, 2))
+
+    if skewness > 0:
+        print("شکل توزیع: چوله به راست")
+
+    elif skewness < 0:
+        print("شکل توزیع: چوله به چپ")
+
+    else:
+        print("شکل توزیع: نرمال")
+
+    print("کشیدگی:", round(kurtosis, 2))
+    print("کشیدگی اضافی:", round(excess, 2))
+
+    if excess > 0:
+        print("نوع توزیع: کشیده‌تر از توزیع نرمال")
+
+    elif excess < 0:
+        print("نوع توزیع: پهن‌تر از توزیع نرمال")
+
+    else:
+        print("نوع توزیع: مشابه توزیع نرمال از نظر کشیدگی")
+
+    return skewness, kurtosis, excess
+
+# بدنه اصلی
 cho = int(input(
     "جهت دریافت ورودی رندوم عدد 1، "
     "جهت وارد کردن مقادیر دلخواه عدد 2 و "
@@ -217,5 +296,6 @@ if data is not None:
     tf(data)
     mk(data)
     vp(data)
-
+    mp(data)
+    sh(data)
 #%%
