@@ -1,6 +1,8 @@
 #%%
 import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
 from tkinter import Tk, filedialog
 
 # دریافت ورودی رندوم در بازه دلخواه کاربر
@@ -57,6 +59,10 @@ def vf():
         vf1 = data.select_dtypes(include=np.number).to_numpy().flatten()
         print("مقادیر وارد شده:")
         print(vf1)
+        ini = data.info()
+        print(ini)
+        
+
 
         return vf1
 
@@ -272,6 +278,85 @@ def sh(data):
 
     return skewness, kurtosis, excess
 
+<<<<<<< HEAD
+=======
+    # نمودار هیستوگرام
+def vi(data):
+
+    data = np.array(data)
+
+    plt.hist(data, bins='auto', edgecolor='black')
+    plt.title("Histogram")
+    plt.xlabel("Values")
+    plt.ylabel("Frequency")
+
+    plt.show()
+
+# نمودار خطی
+def kd(data):
+
+    data = np.array(data)
+
+    plt.figure(figsize=(8, 5))
+
+    sns.kdeplot(x=data, fill=True)
+
+    plt.title("KDE Plot")
+    plt.xlabel("Values")
+    plt.ylabel("Density")
+
+    plt.show()
+
+# نمودار جعبه‌ای
+def bx(data):
+
+    data = np.array(data)
+
+    plt.figure(figsize=(8, 5))
+
+    plt.boxplot(data)
+
+    plt.title("Box Plot")
+    plt.ylabel("Values")
+
+    plt.show()
+
+# نمودار دایره‌ای
+def nd(data):
+
+    data = np.array(data)
+
+    # تعیین ابتدا و انتها و تعداد و محاسبه فراوانی
+    start = int(np.floor(np.min(data)))
+    end = int(np.floor(np.max(data))) + 1
+
+    bins = len(np.histogram_bin_edges(data, bins='auto')) - 1
+    bins = min(bins, end - start)
+
+    edges = np.linspace(start, end, bins + 1, dtype=int)
+
+    counts, edges = np.histogram(data, bins=edges)
+
+    # ساخت برچسب
+    labels = []
+    for i in range(len(counts)):
+        labels.append(f"{edges[i]} تا {edges[i+1]}")
+
+    # حذف بدون فراوانی ها
+    mask = counts > 0
+    counts = counts[mask]
+    labels = np.array(labels)[mask]
+
+    plt.figure(figsize=(7, 7))
+
+    plt.pie(counts, labels=labels, autopct="%1.1f%%",
+            startangle=90)
+
+    plt.title("Pie Chart")
+
+    plt.show()
+
+>>>>>>> bd31b28 (visualization)
 # بدنه اصلی
 cho = int(input(
     "جهت دریافت ورودی رندوم عدد 1، "
@@ -298,4 +383,11 @@ if data is not None:
     vp(data)
     mp(data)
     sh(data)
+<<<<<<< HEAD
+=======
+    vi(data)
+    kd(data)
+    bx(data)
+    nd(data)
+>>>>>>> bd31b28 (visualization)
 #%%
