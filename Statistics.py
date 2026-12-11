@@ -1,393 +1,2732 @@
-#%%
+import os
 import numpy as np
 import pandas as pd
+import matplotlib
+
+matplotlib.use("TkAgg")
+
 import matplotlib.pyplot as plt
 import seaborn as sns
-from tkinter import Tk, filedialog
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+import tkinter.font as tkfont
 
-# دریافت ورودی رندوم در بازه دلخواه کاربر
-def vr():
-
-    size1 = int(input("تعداد اعداد را وارد کنید: "))
-    vr1 = int(input("تا چه عددی باشد: "))
-
-    vr11 = np.random.randint(vr1, size=size1)
-
-    print("مقادیر انتخاب شده:", vr11)
-
-    return vr11
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 
-# دریافت ورودی از کاربر
-def vk():
+BG = "#F3F5FD"
+TXT = "#101A4F"
+MUTED = "#5B6485"
+BLUE = "#1D5FD1"
+VIOLET = "#4F46E5"
+LINE = "#E1E5F4"
+RED = "#D92D20"
+GREEN = "#10B981"
+ORANGE = "#B54708"
+WHITE = "#FFFFFF"
+PALE = "#E9ECFA"
 
-    vk1 = input("عددها را با یک فاصله بینشان وارد کنید: ")
+FONT = "B Koodak"
 
-    vk1 = np.array([int(x) for x in vk1.split()])
+PIE = [
+    "#1D5FD1", "#4F46E5", "#0EA5E9", "#10B981",
+    "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899",
+    "#14B8A6", "#84CC16", "#F97316", "#64748B"
+]
 
-    print("مقادیر وارد شده:", vk1)
 
-    return vk1
+class ScrollableFrame(tk.Frame):
+
+    def __init__(self, parent, bg=BG):
+        super().__init__(parent, bg=bg)
+
+        self.canvas = tk.Canvas(
+            self,
+            bg=bg,
+            highlightthickness=0
+        )
+
+        self.scrollbar = ttk.Scrollbar(
+            self,
+            orient="vertical",
+            command=self.canvas.yview
+        )
+
+        self.inner = tk.Frame(
+            self.canvas,
+            bg=bg
+        )
+
+        self.window = self.canvas.create_window(
+            (0, 0),
+            window=self.inner,
+            anchor="nw"
+        )
+
+        self.canvas.configure(
+            yscrollcommand=self.scrollbar.set
+        )
+
+        self.canvas.pack(
+            side="right",
+            fill="both",
+            expand=True
+        )
+
+        self.scrollbar.pack(
+            side="left",
+            fill="y"
+        )
+
+        self.inner.bind(
+            "<Configure>",
+            self.update_scroll
+        )
+
+        self.canvas.bind(
+            "<Configure>",
+            self.update_width
+        )
+
+        self.canvas.bind(
+            "<Enter>",
+            self.bind_mouse
+        )
+
+        self.canvas.bind(
+            "<Leave>",
+            self.unbind_mouse
+        )
+
+    def update_scroll(self, event=None):
+        self.canvas.configure(
+            scrollregion=self.canvas.bbox("all")
+        )
+
+    def update_width(self, event):
+        self.canvas.itemconfigure(
+            self.window,
+            width=event.width
+        )
+
+    def bind_mouse(self, event):
+        self.canvas.bind_all(
+            "<MouseWheel>",
+            self.mouse_scroll
+        )
+
+    def unbind_mouse(self, event):
+        self.canvas.unbind_all(
+            "<MouseWheel>"
+        )
+
+    def mouse_scroll(self, event):
+        if event.delta:
+            self.canvas.yview_scroll(
+                int(-event.delta / 120),
+                "units"
+            )
+
+        return "break"
 
 
-# دریافت اطلاعات از فایل
-def vf():
+def vr(size1, vr1):
 
-    root = Tk()
-    root.withdraw()
+    if size1 <= 0 or vr1 < 0:
+        raise ValueError(
+            "تعداد داده‌ها باید مثبت و حد بالای بازه نامنفی باشد."
+        )
 
-    root.attributes("-topmost", True)
-    root.update()
-
-    file = filedialog.askopenfilename(
-        parent=root,
-        title="انتخاب فایل",
-        filetypes=[
-            ("Excel Files", "*.xlsx *.xls"),
-            ("CSV Files", "*.csv")
-        ]
+    return np.random.randint(
+        0,
+        vr1 + 1,
+        size=size1
     )
 
-    root.destroy()
 
-    if file:
-        if file.lower().endswith(".csv"):
-            data = pd.read_csv(file)
-        else:
-            data = pd.read_excel(file)
+# تبدیل ورودی دستی کاربر به آرایه عددی
+def vk(values_text):
 
-        vf1 = data.select_dtypes(include=np.number).to_numpy().flatten()
-        print("مقادیر وارد شده:")
-        print(vf1)
-        ini = data.info()
-        print(ini)
-        
+    values_text = values_text.replace(",", " ")
+
+    try:
+        values = np.array(
+            [float(x) for x in values_text.split()],
+            dtype=float
+        )
+
+    except ValueError:
+        raise ValueError(
+            "لطفاً فقط عدد وارد کنید و اعداد را با فاصله یا ویرگول جدا کنید."
+        )
+
+    if len(values) == 0:
+        raise ValueError(
+            "حداقل یک عدد وارد کنید."
+        )
+
+    # این شرط جلوی ورود مقدارهایی مثل NaN و بی‌نهایت را می‌گیره
+    if not np.all(np.isfinite(values)):
+        raise ValueError(
+            "مقادیر NaN و Inf مجاز نیستند. لطفاً داده‌ها را اصلاح کنید."
+        )
+
+    return values
 
 
-        return vf1
+# خواندن داده‌های عددی از فایل CSV یا Excel
+def vf(file_path):
+
+    if not file_path:
+        raise ValueError(
+            "ابتدا یک فایل انتخاب کنید."
+        )
+
+    if not os.path.isfile(file_path):
+        raise ValueError(
+            "فایل انتخاب‌شده پیدا نشد."
+        )
+
+    if file_path.lower().endswith(".csv"):
+
+        try:
+            table = pd.read_csv(
+                file_path,
+                encoding="utf-8-sig"
+            )
+
+        except UnicodeDecodeError:
+            table = pd.read_csv(
+                file_path,
+                encoding="cp1256"
+            )
+
+    elif file_path.lower().endswith((".xlsx", ".xls")):
+
+        try:
+            table = pd.read_excel(file_path)
+
+        except ImportError:
+            raise ValueError(
+                "کتابخانه موردنیاز برای خواندن این فایل Excel نصب نیست."
+            )
 
     else:
-        print("فایلی انتخاب نشد!")
-        return None
+        raise ValueError(
+            "فرمت فایل پشتیبانی نمی‌شود."
+        )
 
-# جدول فراوانی
+    numeric_columns = []
+
+    for column in table.columns:
+
+        # مقادیر هر ستون رو عددی می‌کنیم؛ موارد غیرعددی به NaN تبدیل میشون
+        converted = pd.to_numeric(
+            table[column],
+            errors="coerce"
+        )
+
+        valid = converted.dropna()
+
+        if len(valid) > 0:
+            numeric_columns.append(
+                valid.to_numpy()
+            )
+
+    if not numeric_columns:
+        raise ValueError(
+            "در فایل انتخاب‌شده ستون عددی پیدا نشد."
+        )
+
+    # همه ستون‌های عددی را به یک آرایه تبدیل می‌کنیم تا تحلیل روی کل داده‌ها انجام بشه
+    values = np.concatenate(
+        numeric_columns
+    ).astype(float)
+
+    if not np.all(np.isfinite(values)):
+        raise ValueError(
+            "فایل دارای مقادیر نامعتبر یا نامتناهی است."
+        )
+
+    return values
+
+
+# محاسبه فراوانی مطلق، نسبی و تجمعی
 def tf(data):
 
-    data = np.array(data)
+    values, fa = np.unique(
+        data,
+        return_counts=True
+    )
 
-    # فراوانی مطلق
-    values, fa = np.unique(data, return_counts=True)
-
-    # فراوانی نسبی
     fr = fa / len(data)
 
-    # فراوانی تجمعی
-    fac = np.cumsum(fa)
+    return (
+        values,
+        fa,
+        fr,
+        np.cumsum(fa),
+        np.cumsum(fr)
+    )
 
-    # فراوانی نسبی تجمعی
-    frc = np.cumsum(fr)
 
-    # نمایش جدول
-    print("\nجدول فراوانی")
-    print("مقدار\tفراوانی مطلق\tفراوانی نسبی\tفراوانی تجمعی\tفراوانی نسبی تجمعی")
-
-    for i in range(len(values)):
-        print(values[i], "\t", fa[i], "\t\t", 
-              round(fr[i], 4), "\t\t",
-              fac[i], "\t\t",
-              round(frc[i], 4))
-
-    return values, fa, fr, fac, frc
-
-# کمترین بیشترین و شاخص‌های مرکزی
+# محاسبه شاخص‌های مرکزی
 def mk(data):
 
-    data = np.array(data)
+    data = np.asarray(
+        data,
+        dtype=float
+    )
 
-    # کمترین و بیشترین مقدار
+    if len(data) == 0:
+        raise ValueError(
+            "مجموعه داده خالی است."
+        )
+
     min1 = np.min(data)
     max1 = np.max(data)
 
-    # میانگین
     mean1 = np.mean(data)
-
-    # میانه
     median1 = np.median(data)
 
-   # مد
-    values, counts = np.unique(data, return_counts=True)
+    values, counts = np.unique(
+        data,
+        return_counts=True
+    )
 
-    if np.max(counts) == 1:
+    max_count = np.max(counts)
+
+    # اگه بیشترین تعداد تکرار برابر یک باشه هیچ مقداری مد نیست
+    if max_count == 1:
         mode1 = "مد نداریم"
+
     else:
-        mode1 = values[counts == np.max(counts)]
+        mode1 = values[
+            counts == max_count
+        ]
 
-    # میانگین تعدیل شده
-    sort1 = np.sort(data)
+    sorted_data = np.sort(data)
 
-    k = int(len(data) * 0.05)
+    # پنج درصد داده‌های ابتدا انتها حذف می‌شون تا میانگین تعدیل‌شده به دست بیاد
+    k = int(
+        int(len(data) * 0.05)
+    )
 
-    if k > 0:
-        trim1 = sort1[k:-k]
+    if k > 0 and len(data) > 2 * k:
+        trimmed = sorted_data[k:-k]
+
     else:
-        trim1 = sort1
+        trimmed = sorted_data
 
-    trim_mean = np.mean(trim1)
+    trimmed_mean = np.mean(trimmed)
 
-    # نمایش نتایج
-    print("\nشاخص‌های مرکزی")
-    print("کمترین مقدار:", min1)
-    print("بیشترین مقدار:", max1)
-    print("میانگین:", mean1)
-    print("میانه:", median1)
-    print("مد:", mode1)
-    print("میانگین تعدیل شده:", trim_mean)
+    return (
+        min1,
+        max1,
+        mean1,
+        median1,
+        mode1,
+        trimmed_mean
+    )
 
-    return min1, max1, mean1, median1, mode1, trim_mean
 
-# واریانس، انحراف معیار و شاخص‌های پراکندگی
+# محاسبه شاخص‌های پراکندگی
 def vp(data):
 
-    data = np.array(data)
+    data = np.asarray(
+        data,
+        dtype=float
+    )
 
     if len(data) == 0:
-        print("داده‌ای برای محاسبه وجود ندارد!")
-        return None
+        raise ValueError(
+            "مجموعه داده خالی است."
+        )
 
-    # واریانس و نحراف معیار جامعه
-    var1 = np.var(data, ddof=0)
+    var1 = np.var(
+        data,
+        ddof=0
+    )
+
     std1 = np.sqrt(var1)
 
-    # واریانس و انحراف معیار نمونه
     if len(data) > 1:
-        var2 = np.var(data, ddof=1)
+
+        var2 = np.var(
+            data,
+            ddof=1
+        )
+
         std2 = np.sqrt(var2)
+
     else:
         var2 = None
         std2 = None
 
-    # دامنه تغییرات
     range1 = np.max(data) - np.min(data)
 
-    # دامنه میان چارکی
-    q1 = np.percentile(data, 25)
-    q3 = np.percentile(data, 75)
+    # چارک اول و سوم برای محاسبه IQR استفاده میشون
+    q1, q3 = np.percentile(
+        data,
+        [25, 75],
+        method="linear"
+    )
+
     iqr = q3 - q1
 
-    # ضریب تغییرات
     mean1 = np.mean(data)
 
+    # اگر میانگین صفر باشد، ضریب تغییرات قابل محاسبه نیست
     if mean1 != 0:
-        cv1 = (std1 / mean1) * 100
 
-        if std2 is not None:
-            cv2 = (std2 / mean1) * 100
-        else:
-            cv2 = None
+        cv1 = (
+            std1 / abs(mean1) * 100
+        )
+
+        cv2 = (
+            std2 / abs(mean1) * 100
+            if std2 is not None
+            else None
+        )
+
     else:
         cv1 = None
         cv2 = None
 
-    # نمایش نتایج
-    print("\nشاخص‌های پراکندگی")
-    print(f"واریانس جامعه: {var1:.2f}")
-    print(f"واریانس نمونه: {var2:.2f}")
-    print(f"انحراف معیار جامعه: {std1:.2f}")
-    print(f"انحراف معیار نمونه: {std2:.2f}")
-    print(f"دامنه تغییرات: {range1:.2f}")
-    print(f"چارک اول: {q1:.2f}")
-    print(f"چارک سوم: {q3:.2f}")
-    print(f"دامنه میان چارکی: {iqr:.2f}")
-    print(f"ضریب تغییرات جامعه: {cv1:.2f}")
-    print(f"ضریب تغییرات نمونه: {cv2:.2f}")
+    return (
+        var1,
+        var2,
+        std1,
+        std2,
+        range1,
+        q1,
+        q3,
+        iqr,
+        cv1,
+        cv2
+    )
 
-    return var1, var2, std1, std2, range1, q1, q3, iqr, cv1, cv2
 
-# شاخص‌های موقعیت (چارک ها و دهک ها)
+# محاسبه چارک‌ها و دهک‌ها
 def mp(data):
 
-    data = np.array(data)
-    sort1 = np.sort(data)
+    sorted_data = np.sort(data)
 
-    # محاسبه چارک‌ها
-    q1 = np.percentile(sort1, 25)
-    q2 = np.percentile(sort1, 50)
-    q3 = np.percentile(sort1, 75)
+    q1, q2, q3 = np.percentile(
+        sorted_data,
+        [25, 50, 75],
+        method="linear"
+    )
 
-    # محاسبه دهک‌ها
-    d = np.percentile(sort1, np.arange(10, 100, 10))
+    # دهک‌ها در نقاط 10، 20، ...، 90 درصد قرار دارن
+    deciles = np.percentile(
+        sorted_data,
+        np.arange(10, 100, 10),
+        method="linear"
+    )
 
-    print("\nشاخص‌های موقعیت")
-    print("چارک اول:", round(q1, 2))
-    print("چارک دوم:", round(q2, 2))
-    print("چارک سوم:", round(q3, 2))
-    print("\nدهک‌ها")
+    return q1, q2, q3, deciles
 
-    for i in range(len(d)):
-        print("دهک", i + 1, ":", round(d[i], 2))
 
-    return q1, q2, q3, d
-
-# شاخص‌های شکل توزیع
+# محاسبه چولگی و کشیدگی توزیع
 def sh(data):
 
-    data = np.array(data)
-    mean1 = np.mean(data)
+    data = np.asarray(
+        data,
+        dtype=float
+    )
 
-    # محاسبه واریانس و انحراف معیار
-    var1 = np.var(data, ddof=0)
-    std1 = np.sqrt(var1)
+    mean1 = np.mean(data)
+    std1 = np.std(data)
+
     if std1 == 0:
-        print("امکان محاسبه چولگی و کشیدگی وجود ندارد!")
         return None
 
-    # محاسبه چولگی
-    skewness = np.mean(((data - mean1) / std1) ** 3)
+    # اول داده‌ها رو استاندارد می‌کنیم تا محاسبه چولگی و کشیدگی راحت تر باشه
+    standardized = (
+        (data - mean1) / std1
+    )
 
-    # محاسبه کشیدگی
-    kurtosis = np.mean(((data - mean1) / std1) ** 4)
+    skewness = np.mean(
+        standardized ** 3
+    )
 
-    # کشیدگی اضافی
+    kurtosis = np.mean(
+        standardized ** 4
+    )
+
     excess = kurtosis - 3
 
-    # نمایش نتایج
-    print("\nشاخص‌های شکل توزیع")
+    return (
+        skewness,
+        kurtosis,
+        excess
+    )
 
-    print("چولگی:", round(skewness, 2))
 
-    if skewness > 0:
-        print("شکل توزیع: چوله به راست")
+# تبدیل مقادیر چولگی و کشیدگی به توضیحات قابل نمایش
+def describe_shape(data):
 
-    elif skewness < 0:
-        print("شکل توزیع: چوله به چپ")
+    shape = sh(data)
 
-    else:
-        print("شکل توزیع: نرمال")
+    if shape is None:
+        return None
 
-    print("کشیدگی:", round(kurtosis, 2))
-    print("کشیدگی اضافی:", round(excess, 2))
+    skew, kurt, excess = shape
 
-    if excess > 0:
-        print("نوع توزیع: کشیده‌تر از توزیع نرمال")
-
-    elif excess < 0:
-        print("نوع توزیع: پهن‌تر از توزیع نرمال")
+    if abs(skew) < 0.5:
+        sk_text = "توزیع تقریباً متقارن است."
 
     else:
-        print("نوع توزیع: مشابه توزیع نرمال از نظر کشیدگی")
 
-    return skewness, kurtosis, excess
+        side = "راست" if skew > 0 else "چپ"
 
-<<<<<<< HEAD
-=======
-    # نمودار هیستوگرام
-def vi(data):
+        strength = (
+            "متوسط"
+            if abs(skew) < 1
+            else "شدید"
+        )
 
-    data = np.array(data)
+        sk_text = (
+            f"توزیع دارای چولگی {strength} به سمت {side} است."
+        )
 
-    plt.hist(data, bins='auto', edgecolor='black')
-    plt.title("Histogram")
-    plt.xlabel("Values")
-    plt.ylabel("Frequency")
+    if excess > 1:
+        ku_text = "کشیدگی بیشتر از نرمال است."
 
-    plt.show()
+    elif excess < -1:
+        ku_text = "کشیدگی کمتر از نرمال است."
 
-# نمودار خطی
-def kd(data):
+    else:
+        ku_text = "کشیدگی نزدیک به نرمال است."
 
-    data = np.array(data)
+    # نرمال بودن به صورت تقریبی و با دو شرط بررسی میشه
+    normal = (
+        abs(skew) < 1
+        and abs(excess) < 2
+    )
 
-    plt.figure(figsize=(8, 5))
+    if normal:
+        result = (
+            "توزیع از نظر چولگی و کشیدگی تقریباً مشابه توزیع نرمال است."
+        )
 
-    sns.kdeplot(x=data, fill=True)
+    elif abs(skew) >= 1:
 
-    plt.title("KDE Plot")
-    plt.xlabel("Values")
-    plt.ylabel("Density")
+        side = "راست" if skew > 0 else "چپ"
 
-    plt.show()
+        result = (
+            f"توزیع دارای چولگی به سمت {side} است و با توزیع نرمال تفاوت دارد."
+        )
 
-# نمودار جعبه‌ای
-def bx(data):
+    else:
+        result = (
+            "کشیدگی توزیع با توزیع نرمال تفاوت دارد."
+        )
 
-    data = np.array(data)
+    return (
+        skew,
+        kurt,
+        excess,
+        sk_text,
+        ku_text,
+        result,
+        normal
+    )
 
-    plt.figure(figsize=(8, 5))
 
-    plt.boxplot(data)
+def rounded_rect(
+    cv,
+    x1,
+    y1,
+    x2,
+    y2,
+    r,
+    color,
+    tag=""
+):
 
-    plt.title("Box Plot")
-    plt.ylabel("Values")
+    pts = [
+        x1 + r, y1,
+        x2 - r, y1,
+        x2, y1,
+        x2, y1 + r,
+        x2, y2 - r,
+        x2, y2,
+        x2 - r, y2,
+        x1 + r, y2,
+        x1, y2,
+        x1, y2 - r,
+        x1, y1 + r,
+        x1, y1
+    ]
 
-    plt.show()
+    return cv.create_polygon(
+        pts,
+        smooth=True,
+        fill=color,
+        outline="",
+        tags=tag
+    )
 
-# نمودار دایره‌ای
-def nd(data):
 
-    data = np.array(data)
+def make_clickable(cv, cmd):
 
-    # تعیین ابتدا و انتها و تعداد و محاسبه فراوانی
-    start = int(np.floor(np.min(data)))
-    end = int(np.floor(np.max(data))) + 1
+    cv.tag_bind(
+        "btn",
+        "<Button-1>",
+        lambda e: cmd()
+    )
 
-    bins = len(np.histogram_bin_edges(data, bins='auto')) - 1
-    bins = min(bins, end - start)
+    cv.tag_bind(
+        "btn",
+        "<Enter>",
+        lambda e: cv.config(cursor="hand2")
+    )
 
-    edges = np.linspace(start, end, bins + 1, dtype=int)
+    cv.tag_bind(
+        "btn",
+        "<Leave>",
+        lambda e: cv.config(cursor="")
+    )
 
-    counts, edges = np.histogram(data, bins=edges)
 
-    # ساخت برچسب
-    labels = []
-    for i in range(len(counts)):
-        labels.append(f"{edges[i]} تا {edges[i+1]}")
+def make_button(
+    parent,
+    text,
+    color,
+    cmd,
+    width=230,
+    height=48,
+    text_color="white",
+    border=None
+):
 
-    # حذف بدون فراوانی ها
-    mask = counts > 0
-    counts = counts[mask]
-    labels = np.array(labels)[mask]
+    cv = tk.Canvas(
+        parent,
+        width=width,
+        height=height,
+        bg=BG,
+        highlightthickness=0
+    )
 
-    plt.figure(figsize=(7, 7))
+    if border:
 
-    plt.pie(counts, labels=labels, autopct="%1.1f%%",
-            startangle=90)
+        rounded_rect(
+            cv,
+            0, 0,
+            width, height,
+            14,
+            border,
+            "btn"
+        )
 
-    plt.title("Pie Chart")
+        rounded_rect(
+            cv,
+            2, 2,
+            width - 2,
+            height - 2,
+            13,
+            color,
+            "btn"
+        )
 
-    plt.show()
+    else:
 
->>>>>>> bd31b28 (visualization)
-# بدنه اصلی
-cho = int(input(
-    "جهت دریافت ورودی رندوم عدد 1، "
-    "جهت وارد کردن مقادیر دلخواه عدد 2 و "
-    "جهت دریافت فایل عدد 3 را وارد کنید: "
-))
+        rounded_rect(
+            cv,
+            0, 0,
+            width, height,
+            14,
+            color,
+            "btn"
+        )
 
-if cho == 1:
-    data = vr()
+    cv.create_text(
+        width / 2,
+        height / 2,
+        text=text,
+        font=(FONT, 14, "bold"),
+        fill=text_color,
+        tags="btn"
+    )
 
-elif cho == 2:
-    data = vk()
+    make_clickable(
+        cv,
+        cmd
+    )
 
-elif cho == 3:
-    data = vf()
+    return cv
 
-else:
-    print("ورودی نامعتبر!")
-    data = None
 
-if data is not None:
-    tf(data)
-    mk(data)
-    vp(data)
-    mp(data)
-    sh(data)
-<<<<<<< HEAD
-=======
-    vi(data)
-    kd(data)
-    bx(data)
-    nd(data)
->>>>>>> bd31b28 (visualization)
-#%%
+def make_card(
+    parent,
+    title,
+    sub,
+    btn_text,
+    color,
+    cmd
+):
+
+    cv = tk.Canvas(
+        parent,
+        width=340,
+        height=270,
+        bg=BG,
+        highlightthickness=0
+    )
+
+    cv.pack(
+        side="left",
+        padx=12
+    )
+
+    rounded_rect(
+        cv,
+        0, 0,
+        340, 270,
+        25,
+        LINE
+    )
+
+    rounded_rect(
+        cv,
+        2, 2,
+        338, 268,
+        24,
+        WHITE
+    )
+
+    cv.create_text(
+        170, 85,
+        text=title,
+        font=(FONT, 18, "bold"),
+        fill=TXT
+    )
+
+    cv.create_text(
+        170, 120,
+        text=sub,
+        font=(FONT, 13, "bold"),
+        fill=MUTED
+    )
+
+    rounded_rect(
+        cv,
+        55, 160,
+        285, 208,
+        14,
+        color,
+        "btn"
+    )
+
+    cv.create_text(
+        170, 184,
+        text=btn_text,
+        font=(FONT, 15, "bold"),
+        fill=WHITE,
+        tags="btn"
+    )
+
+    make_clickable(
+        cv,
+        cmd
+    )
+
+    return cv
+
+
+def value_box(parent, name, value):
+
+    box = tk.Frame(
+        parent,
+        bg=WHITE,
+        highlightbackground=LINE,
+        highlightthickness=1
+    )
+
+    tk.Label(
+        box,
+        text=name,
+        font=(FONT, 13, "bold"),
+        bg=WHITE,
+        fg=MUTED,
+        wraplength=190,
+        justify="center"
+    ).pack(
+        pady=(9, 2)
+    )
+
+    tk.Label(
+        box,
+        text=value,
+        font=(FONT, 17, "bold"),
+        bg=WHITE,
+        fg=TXT,
+        wraplength=190,
+        justify="center"
+    ).pack(
+        pady=(0, 9)
+    )
+
+    return box
+
+
+def box_grid(parent, items, cols):
+
+    grid = tk.Frame(
+        parent,
+        bg=BG
+    )
+
+    for i in range(cols):
+
+        grid.columnconfigure(
+            i,
+            weight=1,
+            uniform="c"
+        )
+
+    for i, (name, value) in enumerate(items):
+
+        r = i // cols
+        c = cols - 1 - i % cols
+
+        value_box(
+            grid,
+            name,
+            value
+        ).grid(
+            row=r,
+            column=c,
+            sticky="ew",
+            padx=5,
+            pady=5
+        )
+
+    return grid
+
+
+def heading(parent, text):
+
+    tk.Label(
+        parent,
+        text=text,
+        font=(FONT, 17, "bold"),
+        bg=BG,
+        fg=TXT
+    ).pack(
+        anchor="e",
+        pady=(15, 5)
+    )
+
+
+def note(parent, text, color=MUTED):
+
+    tk.Label(
+        parent,
+        text=text,
+        font=(FONT, 13, "bold"),
+        bg=BG,
+        fg=color,
+        wraplength=900,
+        justify="right"
+    ).pack(
+        anchor="e",
+        pady=(3, 0)
+    )
+
+
+def new_holder(parent, padx=25):
+
+    f = tk.Frame(
+        parent,
+        bg=BG
+    )
+
+    f.pack(
+        fill="both",
+        expand=True,
+        padx=padx,
+        pady=10
+    )
+
+    return f
+
+
+# آماده کردن عددها برای نمایش؛ مقادیر نامعتبر و None هم کنترل میشند
+def fmt(value):
+
+    if value is None:
+        return "قابل محاسبه نیست"
+
+    if isinstance(value, str):
+        return value
+
+    value = float(value)
+
+    if not np.isfinite(value):
+        return "قابل محاسبه نیست"
+
+    if value.is_integer():
+        return str(int(value))
+
+    return f"{value:.2f}"
+
+
+def mode_text(mode):
+
+    if isinstance(mode, str):
+        return mode
+
+    text = "، ".join(
+        fmt(x) for x in mode[:3]
+    )
+
+    if len(mode) > 3:
+        text += " ..."
+
+    return text
+
+
+def frequency_rows(data):
+
+    values, fa, fr, fac, frc = tf(data)
+
+    rows = []
+
+    for i in range(len(values)):
+
+        rows.append((
+            fmt(values[i]),
+            int(fa[i]),
+            f"{fr[i]:.3f}",
+            int(fac[i]),
+            f"{frc[i]:.3f}"
+        ))
+
+    return rows
+
+
+# تعیین تعداد طبقات و مرز هر طبقه برای گروه‌بندی داده‌ها
+def make_classes(data):
+
+    n = len(data)
+
+    lo = np.min(data)
+    hi = np.max(data)
+
+    if lo == hi:
+        return [lo - 0.5, hi + 0.5], [n]
+
+    # فرمول استرجس تعداد طبقات پیشنهادی را مشخص می‌کند
+    k = min(
+        15,
+        max(3, int(np.ceil(1 + np.log2(n))))
+    )
+
+    counts, bounds = np.histogram(
+        data,
+        bins=k
+    )
+
+    return bounds, counts
+
+
+# انتخاب برچسب‌های مناسب برای نمودار دایره‌ای
+def make_categories(data):
+
+    values, counts = np.unique(
+        data,
+        return_counts=True
+    )
+
+    if len(values) <= 10:
+        return [
+            fmt(v) for v in values
+        ], counts
+
+    # وقتی تعداد مقدارهای متفاوت زیاد باشن به جای تک تک اونها بازه می‌سازیم
+    bounds, counts = make_classes(data)
+
+    names = [
+        f"{fmt(bounds[i])}–{fmt(bounds[i + 1])}"
+        for i in range(len(counts))
+    ]
+
+    return names, counts
+
+
+def draw_charts(ax, kind, data):
+
+    data = np.asarray(
+        data,
+        dtype=float
+    )
+
+    if kind == "bar":
+
+        vals, counts = np.unique(
+            data,
+            return_counts=True
+        )
+
+        if len(vals) > 18:
+
+            counts, edges = np.histogram(
+                data,
+                bins="auto"
+            )
+
+            centers = (
+                edges[:-1] + edges[1:]
+            ) / 2
+
+            ax.bar(
+                centers,
+                counts,
+                width=np.diff(edges),
+                color=BLUE,
+                edgecolor=WHITE
+            )
+
+        else:
+
+            ax.bar(
+                vals,
+                counts,
+                color=BLUE,
+                edgecolor=WHITE
+            )
+
+        ax.set_ylabel(
+            "Frequency",
+            fontsize=10
+        )
+
+    elif kind == "pie":
+
+        labels, counts = make_categories(data)
+
+        mask = counts > 0
+
+        ax.pie(
+            counts[mask],
+            labels=np.array(labels)[mask],
+            colors=PIE[:len(counts[mask])],
+            autopct="%1.1f%%",
+            startangle=90,
+            textprops={"fontsize": 9}
+        )
+
+    elif kind == "hist":
+
+        counts, edges, _ = ax.hist(
+            data,
+            bins="auto",
+            color="#A9C1F5",
+            edgecolor=WHITE,
+            alpha=0.9
+        )
+
+        mean = np.mean(data)
+        median = np.median(data)
+        std = np.std(data)
+
+        ax.axvline(
+            mean,
+            color=RED,
+            linestyle="--",
+            label="Mean"
+        )
+
+        ax.axvline(
+            median,
+            color=GREEN,
+            linestyle="-.",
+            label="Median"
+        )
+
+        if std > 0:
+
+            x = np.linspace(
+                edges[0],
+                edges[-1],
+                200
+            )
+
+            # فرمول چگالی نرمال با میانگین و انحراف معیار داده‌های خودمون
+            y = (
+                1 / (std * np.sqrt(2 * np.pi))
+                * np.exp(
+                    -0.5 * ((x - mean) / std) ** 2
+                )
+            )
+
+            # ارتفاع منحنی رو با مقیاس فراوانی هیستوگرام هماهنگ می‌کنیم
+            bin_width = np.mean(
+                np.diff(edges)
+            )
+
+            y *= (
+                len(data) * bin_width
+            )
+
+            ax.plot(
+                x,
+                y,
+                color=VIOLET,
+                linewidth=2,
+                label="Normal"
+            )
+
+        ax.legend(fontsize=9)
+
+        ax.set_ylabel(
+            "Frequency",
+            fontsize=10
+        )
+
+    elif kind == "box":
+
+        ax.boxplot(
+            data,
+            vert=False,
+            patch_artist=True,
+            showmeans=True,
+            boxprops={
+                "facecolor": "#C7D6F8"
+            },
+            medianprops={
+                "color": RED,
+                "linewidth": 2
+            },
+            meanprops={
+                "marker": "D",
+                "markerfacecolor": WHITE,
+                "markeredgecolor": TXT
+            }
+        )
+
+        ax.set_xlabel(
+            "Values",
+            fontsize=10
+        )
+
+    elif kind == "kde":
+
+        if len(np.unique(data)) < 2:
+
+            ax.text(
+                0.5,
+                0.5,
+                "Different values required",
+                ha="center",
+                va="center",
+                transform=ax.transAxes
+            )
+
+        elif len(data) < 3:
+
+            ax.text(
+                0.5,
+                0.5,
+                "At least 3 observations required",
+                ha="center",
+                va="center",
+                transform=ax.transAxes
+            )
+
+        else:
+
+            try:
+
+                sns.kdeplot(
+                    x=data,
+                    fill=True,
+                    color="#A9C1F5",
+                    linewidth=1.5,
+                    ax=ax
+                )
+
+                ax.axvline(
+                    np.mean(data),
+                    color=RED,
+                    linestyle="--",
+                    label="Mean"
+                )
+
+                ax.axvline(
+                    np.median(data),
+                    color=GREEN,
+                    linestyle="-.",
+                    label="Median"
+                )
+
+                ax.legend(fontsize=9)
+
+            except Exception:
+
+                ax.text(
+                    0.5,
+                    0.5,
+                    "KDE cannot be displayed",
+                    ha="center",
+                    va="center",
+                    transform=ax.transAxes
+                )
+
+    elif kind == "poly":
+
+        counts, edges = np.histogram(
+            data,
+            bins="auto"
+        )
+
+        # مرکز هر طبقه رو برای رسم چندضلعی فراوانی به دست میاریم
+        centers = (
+            edges[:-1] + edges[1:]
+        ) / 2
+
+        # دو نقطه با فراوانی صفر به ابتدا انتها اضافه می‌کنیم تا نمودار بسته بشه
+        x = np.concatenate((
+            [edges[0] - (centers[0] - edges[0])],
+            centers,
+            [edges[-1] + (edges[-1] - centers[-1])]
+        ))
+
+        y = np.concatenate((
+            [0],
+            counts,
+            [0]
+        ))
+
+        ax.plot(
+            x,
+            y,
+            marker="o",
+            color=BLUE,
+            linewidth=2
+        )
+
+        ax.fill_between(
+            x,
+            y,
+            alpha=0.12,
+            color=BLUE
+        )
+
+        ax.set_ylabel(
+            "Frequency",
+            fontsize=10
+        )
+
+    ax.grid(
+        alpha=0.16,
+        linestyle="--",
+        linewidth=0.7
+    )
+
+    ax.tick_params(
+        labelsize=9,
+        colors=MUTED
+    )
+
+    for spine in ax.spines.values():
+        spine.set_color(LINE)
+
+
+def close_figures(widget):
+
+    for child in widget.winfo_children():
+
+        if hasattr(child, "_mpl_figure"):
+            plt.close(
+                child._mpl_figure
+            )
+
+        close_figures(child)
+
+
+def tab_basic(parent, payload):
+
+    data = payload["data"]
+
+    hold = new_holder(parent)
+
+    min1, max1, mean1, median1, mode1, trim = mk(data)
+
+    heading(
+        hold,
+        "کمترین و بیشترین مقدار"
+    )
+
+    box_grid(
+        hold,
+        [
+            ("تعداد داده‌ها", str(len(data))),
+            ("کمترین مقدار", fmt(min1)),
+            ("بیشترین مقدار", fmt(max1))
+        ],
+        3
+    ).pack(fill="x")
+
+    heading(
+        hold,
+        "شاخص‌های مرکزی"
+    )
+
+    box_grid(
+        hold,
+        [
+            ("میانگین", fmt(mean1)),
+            ("میانه", fmt(median1)),
+            ("مد", mode_text(mode1)),
+            ("میانگین تعدیل‌شده ۵٪", fmt(trim))
+        ],
+        4
+    ).pack(fill="x")
+
+    heading(
+        hold,
+        "جدول فراوانی"
+    )
+
+    border = tk.Frame(
+        hold,
+        bg=LINE,
+        padx=1,
+        pady=1
+    )
+
+    border.pack(
+        fill="both",
+        expand=True
+    )
+
+    ids = (
+        "rcf",
+        "cf",
+        "rf",
+        "f",
+        "v"
+    )
+
+    names = (
+        "فراوانی نسبی تجمعی",
+        "فراوانی تجمعی",
+        "فراوانی نسبی",
+        "فراوانی مطلق",
+        "مقدار"
+    )
+
+    table = ttk.Treeview(
+        border,
+        columns=ids,
+        show="headings",
+        height=10
+    )
+
+    for i, name in zip(ids, names):
+
+        table.heading(
+            i,
+            text=name
+        )
+
+        table.column(
+            i,
+            anchor="center",
+            width=140
+        )
+
+    sb = ttk.Scrollbar(
+        border,
+        orient="vertical",
+        command=table.yview
+    )
+
+    table.configure(
+        yscrollcommand=sb.set
+    )
+
+    sb.pack(
+        side="left",
+        fill="y"
+    )
+
+    table.pack(
+        side="left",
+        fill="both",
+        expand=True
+    )
+
+    for row in frequency_rows(data):
+
+        table.insert(
+            "",
+            "end",
+            values=tuple(reversed(row))
+        )
+
+
+def tab_spread_position(parent, payload):
+
+    data = payload["data"]
+
+    hold = new_holder(parent)
+
+    (
+        var1,
+        var2,
+        std1,
+        std2,
+        ran,
+        q1,
+        q3,
+        iqr,
+        cv1,
+        cv2
+    ) = vp(data)
+
+    q1, q2, q3, deciles = mp(data)
+
+    heading(
+        hold,
+        "شاخص‌های پراکندگی"
+    )
+
+    box_grid(
+        hold,
+        [
+            ("واریانس جامعه", fmt(var1)),
+            ("واریانس نمونه", fmt(var2)),
+            ("انحراف معیار جامعه", fmt(std1)),
+            ("انحراف معیار نمونه", fmt(std2)),
+            ("دامنه تغییرات", fmt(ran)),
+            ("دامنه میان‌چارکی", fmt(iqr)),
+            (
+                "ضریب تغییرات جامعه",
+                fmt(cv1) + ("٪" if cv1 is not None else "")
+            ),
+            (
+                "ضریب تغییرات نمونه",
+                fmt(cv2) + ("٪" if cv2 is not None else "")
+            )
+        ],
+        4
+    ).pack(fill="x")
+
+    heading(
+        hold,
+        "چارک‌ها"
+    )
+
+    box_grid(
+        hold,
+        [
+            ("چارک اول (Q1)", fmt(q1)),
+            ("چارک دوم (Q2)", fmt(q2)),
+            ("چارک سوم (Q3)", fmt(q3))
+        ],
+        3
+    ).pack(fill="x")
+
+    heading(
+        hold,
+        "دهک‌ها"
+    )
+
+    items = []
+
+    for i, value in enumerate(deciles):
+
+        items.append((
+            f"دهک {i + 1}",
+            fmt(value)
+        ))
+
+    box_grid(
+        hold,
+        items,
+        5
+    ).pack(fill="x")
+
+
+def tab_shape(parent, payload):
+
+    data = payload["data"]
+
+    hold = new_holder(parent)
+
+    shape = describe_shape(data)
+
+    heading(
+        hold,
+        "شاخص‌های شکل توزیع"
+    )
+
+    if shape is None:
+
+        note(
+            hold,
+            "همه داده‌ها برابرند؛ چولگی و کشیدگی قابل محاسبه نیست."
+        )
+
+        return
+
+    skew, kurt, excess, sk_text, ku_text, result, normal = shape
+
+    box_grid(
+        hold,
+        [
+            ("چولگی", fmt(skew)),
+            ("کشیدگی", fmt(kurt)),
+            ("کشیدگی اضافی", fmt(excess)),
+            (
+                "وضعیت توزیع",
+                "تقریباً مشابه نرمال" if normal else "غیرنرمال"
+            )
+        ],
+        4
+    ).pack(fill="x")
+
+    tk.Label(
+        hold,
+        text=result,
+        font=(FONT, 16, "bold"),
+        bg=BG,
+        fg=GREEN if normal else ORANGE,
+        wraplength=900,
+        justify="right"
+    ).pack(
+        anchor="e",
+        pady=(12, 8)
+    )
+
+    heading(
+        hold,
+        "هیستوگرام و منحنی نرمال"
+    )
+
+    fig = Figure(
+        figsize=(8, 3.2),
+        dpi=90,
+        facecolor=BG
+    )
+
+    ax = fig.add_subplot(111)
+
+    draw_charts(
+        ax,
+        "hist",
+        data
+    )
+
+    fig.tight_layout()
+
+    canvas = FigureCanvasTkAgg(
+        fig,
+        master=hold
+    )
+
+    canvas.get_tk_widget()._mpl_figure = fig
+
+    canvas.draw()
+
+    canvas.get_tk_widget().pack(
+        fill="both",
+        expand=True,
+        pady=5
+    )
+
+
+CHARTS = [
+    ("bar", "نمودار میله‌ای فراوانی"),
+    ("pie", "نمودار دایره‌ای"),
+    ("hist", "هیستوگرام"),
+    ("box", "نمودار جعبه‌ای"),
+    ("kde", "نمودار چگالی KDE"),
+    ("poly", "چندضلعی فراوانی")
+]
+
+
+def tab_plots(parent, payload):
+
+    data = payload["data"]
+
+    hold = new_holder(
+        parent,
+        padx=15
+    )
+
+    for i in range(2):
+
+        hold.columnconfigure(
+            i,
+            weight=1,
+            uniform="ch"
+        )
+
+    for i in range(3):
+
+        hold.rowconfigure(
+            i,
+            weight=1,
+            uniform="ch"
+        )
+
+    for i, (kind, title) in enumerate(CHARTS):
+
+        r = i // 2
+        c = 1 - (i % 2)
+
+        card = tk.Frame(
+            hold,
+            bg=WHITE,
+            highlightbackground=LINE,
+            highlightthickness=1
+        )
+
+        card.grid(
+            row=r,
+            column=c,
+            sticky="nsew",
+            padx=6,
+            pady=6
+        )
+
+        tk.Label(
+            card,
+            text=title,
+            font=(FONT, 14, "bold"),
+            bg=WHITE,
+            fg=TXT
+        ).pack(
+            anchor="e",
+            padx=10,
+            pady=(8, 0)
+        )
+
+        fig = Figure(
+            figsize=(5, 2.3),
+            dpi=85,
+            facecolor=WHITE
+        )
+
+        ax = fig.add_subplot(111)
+
+        draw_charts(
+            ax,
+            kind,
+            data
+        )
+
+        fig.tight_layout()
+
+        canvas = FigureCanvasTkAgg(
+            fig,
+            master=card
+        )
+
+        canvas.get_tk_widget()._mpl_figure = fig
+
+        canvas.draw()
+
+        canvas.get_tk_widget().pack(
+            fill="both",
+            expand=True,
+            padx=5,
+            pady=4
+        )
+
+
+TABS = [
+    ("شاخص‌های توصیفی", tab_basic),
+    ("پراکندگی و موقعیت", tab_spread_position),
+    ("شکل توزیع", tab_shape),
+    ("مصورسازی", tab_plots)
+]
+
+
+def run_app():
+
+    win = tk.Tk()
+
+    win.title("Statistics")
+
+    win.geometry("1200x750")
+    win.minsize(1000, 650)
+
+    win.after(
+        100,
+        lambda: win.state("zoomed")
+    )
+
+    win.configure(bg=BG)
+
+    win.tk.call(
+        "tk",
+        "scaling",
+        1.15
+    )
+
+    for font_name in (
+        "TkDefaultFont",
+        "TkTextFont",
+        "TkMenuFont",
+        "TkHeadingFont"
+    ):
+
+        try:
+
+            default_font = tkfont.nametofont(
+                font_name
+            )
+
+            default_font.configure(
+                family=FONT,
+                size=13,
+                weight="bold"
+            )
+
+        except tk.TclError:
+            pass
+
+    st = ttk.Style()
+
+    st.theme_use("clam")
+
+    st.configure(
+        "Treeview",
+        font=(FONT, 13, "bold"),
+        rowheight=34,
+        background=WHITE,
+        fieldbackground=WHITE,
+        foreground=TXT,
+        borderwidth=0
+    )
+
+    st.configure(
+        "Treeview.Heading",
+        font=(FONT, 14, "bold"),
+        background=PALE,
+        foreground=TXT,
+        relief="flat"
+    )
+
+    st.configure(
+        "Vertical.TScrollbar",
+        background=PALE,
+        troughcolor=BG,
+        bordercolor=BG,
+        arrowcolor=TXT
+    )
+
+    start_page = tk.Frame(
+        win,
+        bg=BG
+    )
+
+    input_page = tk.Frame(
+        win,
+        bg=BG
+    )
+
+    output_page = tk.Frame(
+        win,
+        bg=BG
+    )
+
+    last = {
+        "page": start_page
+    }
+
+    data_state = {
+        "data": None
+    }
+
+    mode = tk.StringVar(
+        value="manual"
+    )
+
+    file_path = {
+        "path": ""
+    }
+
+    input_widgets = {}
+
+    def show_page(page):
+
+        for p in (
+            start_page,
+            input_page,
+            output_page
+        ):
+
+            p.place_forget()
+
+        page.place(
+            relx=0,
+            rely=0,
+            relwidth=1,
+            relheight=1
+        )
+
+    def choose_file():
+
+        path = filedialog.askopenfilename(
+            parent=win,
+            title="انتخاب فایل داده",
+            filetypes=[
+                (
+                    "CSV / Excel",
+                    "*.csv *.xlsx *.xls"
+                ),
+                (
+                    "CSV",
+                    "*.csv"
+                ),
+                (
+                    "Excel",
+                    "*.xlsx *.xls"
+                )
+            ]
+        )
+
+        if not path:
+            return
+
+        file_path["path"] = path
+
+        if "file_name_label" in input_widgets:
+
+            input_widgets["file_name_label"].configure(
+                text=os.path.basename(path),
+                fg=BLUE
+            )
+
+    def get_data():
+
+        selected = mode.get()
+
+        if selected == "manual":
+
+            nums = vk(
+                input_widgets["entry"].get(
+                    "1.0",
+                    "end"
+                ).strip()
+            )
+
+        elif selected == "random":
+
+            try:
+
+                count = int(
+                    input_widgets["count"].get()
+                )
+
+                maximum = int(
+                    input_widgets["maximum"].get()
+                )
+
+            except ValueError:
+
+                raise ValueError(
+                    "تعداد داده‌ها و حد بالای بازه باید عدد صحیح باشند."
+                )
+
+            nums = vr(
+                count,
+                maximum
+            )
+
+        else:
+
+            nums = vf(
+                file_path["path"]
+            )
+
+        nums = np.asarray(
+            nums,
+            dtype=float
+        )
+
+        if not np.all(np.isfinite(nums)):
+
+            raise ValueError(
+                "داده‌ها دارای مقادیر نامعتبر NaN یا Inf هستند."
+            )
+
+        if len(nums) < 2:
+
+            raise ValueError(
+                "حداقل دو داده عددی معتبر وارد کنید."
+            )
+
+        return nums
+
+    # دیتاها ذخیره می‌شن و بعد صفحه نتایج باز میشه
+    def show_results(data, came_from):
+
+        data_state["data"] = data
+
+        last["page"] = came_from
+
+        fill_tabs()
+
+        show_page(output_page)
+
+    def submit_data():
+
+        try:
+
+            data = get_data()
+
+            show_results(
+                data,
+                input_page
+            )
+
+        except Exception as error:
+
+            messagebox.showerror(
+                "خطا در ورود داده",
+                str(error),
+                parent=win
+            )
+
+    middle = tk.Frame(
+        start_page,
+        bg=BG
+    )
+
+    middle.place(
+        relx=0.5,
+        rely=0.5,
+        anchor="center"
+    )
+
+    tk.Label(
+        middle,
+        text="ابزار جامع آمار توصیفی و مصورسازی داده‌ها",
+        font=(FONT, 21, "bold"),
+        bg=BG,
+        fg=TXT
+    ).pack(
+        pady=(0, 8)
+    )
+
+    tk.Label(
+        middle,
+        text="داده‌های خود را وارد کنید و تحلیل آماری آن‌ها را مشاهده کنید.",
+        font=(FONT, 15, "bold"),
+        bg=BG,
+        fg=MUTED
+    ).pack()
+
+    cards = tk.Frame(
+        middle,
+        bg=BG
+    )
+
+    cards.pack(pady=30)
+
+    # با انتخاب هر روش صفحه ورود اطلاعات مناسب با همون روش ساخته میشه
+    def open_input(selected_mode):
+
+        mode.set(selected_mode)
+
+        file_path["path"] = ""
+
+        build_input_page()
+
+        show_page(input_page)
+
+    make_card(
+        cards,
+        "ورود دستی داده‌ها",
+        "اعداد موردنظر خود را وارد کنید.",
+        "شروع ورود داده",
+        VIOLET,
+        lambda: open_input("manual")
+    )
+
+    make_card(
+        cards,
+        "آپلود فایل داده",
+        "فایل CSV یا Excel را انتخاب کنید.",
+        "انتخاب فایل",
+        BLUE,
+        lambda: open_input("file")
+    )
+
+    make_card(
+        cards,
+        "تولید داده تصادفی",
+        "تعداد و حد بالای داده‌ها را تعیین کنید.",
+        "تولید داده",
+        GREEN,
+        lambda: open_input("random")
+    )
+
+    def build_input_page():
+
+        for w in input_page.winfo_children():
+            w.destroy()
+
+        input_widgets.clear()
+
+        hold = tk.Frame(
+            input_page,
+            bg=BG
+        )
+
+        hold.pack(
+            fill="both",
+            expand=True,
+            padx=60,
+            pady=25
+        )
+
+        top = tk.Frame(
+            hold,
+            bg=BG
+        )
+
+        top.pack(fill="x")
+
+        make_button(
+            top,
+            "بازگشت",
+            WHITE,
+            lambda: show_page(start_page),
+            width=140,
+            text_color=MUTED,
+            border=LINE
+        ).pack(side="right")
+
+        tk.Label(
+            hold,
+            text="ورود اطلاعات",
+            font=(FONT, 21, "bold"),
+            bg=BG,
+            fg=TXT
+        ).pack(
+            anchor="e",
+            pady=(15, 5)
+        )
+
+        tk.Label(
+            hold,
+            text="روش دریافت داده‌های موردنظر خود را انتخاب کنید.",
+            font=(FONT, 14, "bold"),
+            bg=BG,
+            fg=MUTED
+        ).pack(
+            anchor="e",
+            pady=(0, 15)
+        )
+
+        tabs = tk.Frame(
+            hold,
+            bg=BG
+        )
+
+        tabs.pack(
+            fill="x",
+            pady=(0, 12)
+        )
+
+        for key, title in [
+            ("manual", "ورود دستی"),
+            ("random", "تولید تصادفی"),
+            ("file", "از فایل")
+        ]:
+
+            active = mode.get() == key
+
+            make_button(
+                tabs,
+                title,
+                VIOLET if active else WHITE,
+                lambda k=key: open_input(k),
+                width=160,
+                height=46,
+                text_color=WHITE if active else MUTED,
+                border=None if active else LINE
+            ).pack(
+                side="right",
+                padx=5
+            )
+
+        area = tk.Frame(
+            hold,
+            bg=WHITE,
+            highlightbackground=LINE,
+            highlightthickness=1,
+            height=380
+        )
+
+        area.pack(
+            fill="x",
+            expand=False
+        )
+
+        area.pack_propagate(False)
+
+        selected = mode.get()
+
+        if selected == "manual":
+
+            tk.Label(
+                area,
+                text="داده‌های خود را در کادر زیر وارد کنید:",
+                font=(FONT, 16, "bold"),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                anchor="e",
+                padx=18,
+                pady=(15, 5)
+            )
+
+            tk.Label(
+                area,
+                text="هر عدد را با فاصله یا ویرگول از عدد بعدی جدا کنید.",
+                font=(FONT, 13, "bold"),
+                bg=WHITE,
+                fg=MUTED
+            ).pack(
+                anchor="e",
+                padx=18
+            )
+
+            border = tk.Frame(
+                area,
+                bg=LINE,
+                padx=1,
+                pady=1
+            )
+
+            border.pack(
+                fill="both",
+                expand=True,
+                padx=18,
+                pady=12
+            )
+
+            entry = tk.Text(
+                border,
+                font=(FONT, 16, "bold"),
+                bg=WHITE,
+                fg=TXT,
+                relief="flat",
+                insertbackground=TXT,
+                padx=18,
+                pady=14,
+                wrap="word",
+                undo=True
+            )
+
+            entry.pack(
+                fill="both",
+                expand=True
+            )
+
+            input_widgets["entry"] = entry
+
+            def paste_text(event=None):
+
+                try:
+
+                    clipboard_text = entry.clipboard_get()
+
+                    entry.insert(
+                        "insert",
+                        clipboard_text
+                    )
+
+                    entry.focus_set()
+
+                except tk.TclError:
+                    pass
+
+                return "break"
+
+            def copy_text(event=None):
+
+                try:
+
+                    selected_text = entry.get(
+                        "sel.first",
+                        "sel.last"
+                    )
+
+                    win.clipboard_clear()
+
+                    win.clipboard_append(
+                        selected_text
+                    )
+
+                except tk.TclError:
+                    pass
+
+                return "break"
+
+            def cut_text(event=None):
+
+                copy_text()
+
+                try:
+
+                    entry.delete(
+                        "sel.first",
+                        "sel.last"
+                    )
+
+                except tk.TclError:
+                    pass
+
+                return "break"
+
+            def select_all(event=None):
+
+                entry.tag_add(
+                    "sel",
+                    "1.0",
+                    "end-1c"
+                )
+
+                entry.mark_set(
+                    "insert",
+                    "end-1c"
+                )
+
+                entry.see("insert")
+
+                return "break"
+
+            entry.bind(
+                "<Control-v>",
+                paste_text
+            )
+
+            entry.bind(
+                "<Control-V>",
+                paste_text
+            )
+
+            entry.bind(
+                "<Shift-Insert>",
+                paste_text
+            )
+
+            entry.bind(
+                "<Control-c>",
+                copy_text
+            )
+
+            entry.bind(
+                "<Control-C>",
+                copy_text
+            )
+
+            entry.bind(
+                "<Control-x>",
+                cut_text
+            )
+
+            entry.bind(
+                "<Control-X>",
+                cut_text
+            )
+
+            entry.bind(
+                "<Control-a>",
+                select_all
+            )
+
+            entry.bind(
+                "<Control-A>",
+                select_all
+            )
+
+            context_menu = tk.Menu(
+                entry,
+                tearoff=0,
+                font=(FONT, 12)
+            )
+
+            context_menu.add_command(
+                label="برش",
+                command=cut_text
+            )
+
+            context_menu.add_command(
+                label="کپی",
+                command=copy_text
+            )
+
+            context_menu.add_command(
+                label="چسباندن",
+                command=paste_text
+            )
+
+            context_menu.add_separator()
+
+            context_menu.add_command(
+                label="انتخاب همه",
+                command=select_all
+            )
+
+            def show_context_menu(event):
+
+                entry.focus_set()
+
+                try:
+
+                    context_menu.tk_popup(
+                        event.x_root,
+                        event.y_root
+                    )
+
+                finally:
+
+                    context_menu.grab_release()
+
+            entry.bind(
+                "<Button-3>",
+                show_context_menu
+            )
+
+            count_var = tk.StringVar(
+                value="تعداد داده‌ها: ۰"
+            )
+
+            #با تغییر متن تعداد عدد ها بروز میشن
+            def update_count(event=None):
+
+                text = entry.get(
+                    "1.0",
+                    "end"
+                ).replace(",", " ")
+
+                try:
+
+                    nums = [
+                        float(x)
+                        for x in text.split()
+                    ]
+
+                    if not np.all(np.isfinite(nums)):
+
+                        count_var.set(
+                            "تعداد داده‌ها: دارای مقدار نامعتبر"
+                        )
+
+                    else:
+
+                        count_var.set(
+                            f"تعداد داده‌ها: {len(nums)}"
+                        )
+
+                except ValueError:
+
+                    count_var.set(
+                        "تعداد داده‌ها: نامعتبر"
+                    )
+
+            entry.bind(
+                "<KeyRelease>",
+                update_count,
+                add="+"
+            )
+
+            tk.Label(
+                area,
+                textvariable=count_var,
+                font=(FONT, 13, "bold"),
+                bg=WHITE,
+                fg=MUTED
+            ).pack(
+                anchor="w",
+                padx=18,
+                pady=(0, 8)
+            )
+
+        elif selected == "random":
+
+            tk.Label(
+                area,
+                text="تولید مجموعه داده تصادفی",
+                font=(FONT, 18, "bold"),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                anchor="e",
+                padx=20,
+                pady=(25, 20)
+            )
+
+            line = tk.Frame(
+                area,
+                bg=WHITE
+            )
+
+            line.pack(
+                anchor="e",
+                padx=20,
+                pady=12
+            )
+
+            tk.Label(
+                line,
+                text="تعداد داده‌ها:",
+                font=(FONT, 15, "bold"),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                side="right",
+                padx=8
+            )
+
+            count = tk.Entry(
+                line,
+                width=14,
+                justify="center",
+                font=(FONT, 15, "bold"),
+                bd=1,
+                relief="solid"
+            )
+
+            count.pack(
+                side="right",
+                padx=8,
+                ipady=6
+            )
+
+            tk.Label(
+                line,
+                text="حد بالای بازه:",
+                font=(FONT, 15, "bold"),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                side="right",
+                padx=(20, 8)
+            )
+
+            maximum = tk.Entry(
+                line,
+                width=14,
+                justify="center",
+                font=(FONT, 15, "bold"),
+                bd=1,
+                relief="solid"
+            )
+
+            maximum.pack(
+                side="right",
+                padx=8,
+                ipady=6
+            )
+
+            input_widgets["count"] = count
+            input_widgets["maximum"] = maximum
+
+            tk.Label(
+                area,
+                text="اعداد به صورت تصادفی از صفر تا حد بالای انتخاب‌شده تولید می‌شوند.",
+                font=(FONT, 13, "bold"),
+                bg=WHITE,
+                fg=MUTED
+            ).pack(
+                anchor="e",
+                padx=20,
+                pady=15
+            )
+
+        else:
+
+            tk.Label(
+                area,
+                text="بارگذاری فایل داده‌ها",
+                font=(FONT, 18, "bold"),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                anchor="e",
+                padx=20,
+                pady=(25, 10)
+            )
+
+            tk.Label(
+                area,
+                text="فرمت‌های قابل پشتیبانی: CSV و Excel",
+                font=(FONT, 14, "bold"),
+                bg=WHITE,
+                fg=MUTED
+            ).pack(
+                anchor="e",
+                padx=20
+            )
+
+            file_name = tk.Label(
+                area,
+                text="هنوز فایلی انتخاب نشده است",
+                bg="#FAFBFF",
+                fg=MUTED,
+                font=(FONT, 15, "bold"),
+                padx=14,
+                pady=16,
+                anchor="e",
+                highlightbackground=LINE,
+                highlightthickness=1
+            )
+
+            file_name.pack(
+                fill="x",
+                padx=20,
+                pady=15
+            )
+
+            input_widgets["file_name_label"] = file_name
+
+            make_button(
+                area,
+                "انتخاب فایل",
+                BLUE,
+                choose_file,
+                width=180,
+                height=50
+            ).pack(
+                anchor="e",
+                padx=20,
+                pady=8
+            )
+
+        bottom = tk.Frame(
+            hold,
+            bg=BG
+        )
+
+        bottom.pack(
+            fill="x",
+            pady=(15, 0)
+        )
+
+        make_button(
+            bottom,
+            "بارگذاری و تحلیل داده‌ها",
+            VIOLET,
+            submit_data,
+            width=280,
+            height=55
+        ).pack(
+            side="right"
+        )
+
+    body = tk.Frame(
+        output_page,
+        bg=BG
+    )
+
+    body.pack(
+        fill="both",
+        expand=True,
+        padx=30,
+        pady=20
+    )
+
+    head = tk.Frame(
+        body,
+        bg=BG
+    )
+
+    head.pack(fill="x")
+
+    make_button(
+        head,
+        "بازگشت",
+        WHITE,
+        lambda: show_page(last["page"]),
+        width=140,
+        text_color=MUTED,
+        border=LINE
+    ).pack(side="right")
+
+    tk.Label(
+        head,
+        text="نتایج تحلیل",
+        font=(FONT, 21, "bold"),
+        bg=BG,
+        fg=TXT
+    ).pack(
+        side="right",
+        padx=20
+    )
+
+    content_area = tk.Frame(
+        body,
+        bg=BG
+    )
+
+    content_area.pack(
+        fill="both",
+        expand=True,
+        pady=(12, 0)
+    )
+
+    right_menu = tk.Frame(
+        content_area,
+        bg=BG,
+        width=190
+    )
+
+    right_menu.pack(
+        side="right",
+        fill="y",
+        padx=(12, 0)
+    )
+
+    right_menu.pack_propagate(False)
+
+    tk.Label(
+        right_menu,
+        text="بخش‌های تحلیل",
+        font=(FONT, 16, "bold"),
+        bg=BG,
+        fg=TXT
+    ).pack(
+        anchor="e",
+        pady=(5, 15),
+        padx=5
+    )
+
+    pages_area = tk.Frame(
+        content_area,
+        bg=BG
+    )
+
+    pages_area.pack(
+        side="right",
+        fill="both",
+        expand=True
+    )
+
+    frames = [
+        ScrollableFrame(
+            pages_area,
+            bg=BG
+        )
+        for _ in TABS
+    ]
+
+    for fr in frames:
+
+        fr.place(
+            relx=0,
+            rely=0,
+            relwidth=1,
+            relheight=1
+        )
+
+    tab_buttons = []
+
+    active_tab = {
+        "index": 0
+    }
+
+    def select_tab(index):
+
+        active_tab["index"] = index
+
+        for i, button in enumerate(tab_buttons):
+
+            if i == index:
+
+                button.configure(
+                    bg=VIOLET,
+                    fg=WHITE,
+                    activebackground=VIOLET,
+                    activeforeground=WHITE
+                )
+
+            else:
+
+                button.configure(
+                    bg=WHITE,
+                    fg=MUTED,
+                    activebackground=PALE,
+                    activeforeground=TXT
+                )
+
+        frames[index].tkraise()
+
+        frames[index].canvas.yview_moveto(0)
+
+    for i, (title, build) in enumerate(TABS):
+
+        button = tk.Button(
+            right_menu,
+            text=title,
+            font=(FONT, 13, "bold"),
+            bg=WHITE,
+            fg=MUTED,
+            activebackground=PALE,
+            activeforeground=TXT,
+            relief="flat",
+            bd=0,
+            cursor="hand2",
+            padx=10,
+            pady=13,
+            anchor="center",
+            command=lambda x=i: select_tab(x)
+        )
+
+        button.pack(
+            fill="x",
+            pady=5,
+            padx=3
+        )
+
+        tab_buttons.append(button)
+
+    #ساختن دوبارخ تب ها با محتوا جدید
+    def fill_tabs():
+
+        data = data_state["data"]
+
+        payload = {
+            "data": data
+        }
+
+        for fr, (title, build) in zip(
+            frames,
+            TABS
+        ):
+
+            close_figures(fr.inner)
+
+            for w in fr.inner.winfo_children():
+                w.destroy()
+
+            # برای هر تب یه تابع مخصوص هست که از طریق پیلود دیتا ها بهش میرسن
+            build(
+                fr.inner,
+                payload
+            )
+
+        select_tab(0)
+
+    show_page(start_page)
+
+    win.mainloop()
+
+
+if __name__ == "__main__":
+
+    run_app()
