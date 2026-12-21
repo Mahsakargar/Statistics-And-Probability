@@ -14,6 +14,34 @@ import tkinter.font as tkfont
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
+import tempfile
+from datetime import datetime
+from xml.sax.saxutils import escape
+
+try:
+    import arabic_reshaper
+    from bidi.algorithm import get_display
+except ImportError:
+    arabic_reshaper = None
+    get_display = None
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import cm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle,
+    Image,
+    PageBreak
+)
+
 
 BG = "#F3F5FD"
 TXT = "#101A4F"
@@ -492,10 +520,10 @@ def describe_shape(data):
             f"توزیع دارای چولگی {strength} به سمت {side} است."
         )
 
-    if excess > 1:
+    if excess > 0.5:
         ku_text = "کشیدگی بیشتر از نرمال است."
 
-    elif excess < -1:
+    elif excess < -0.5:
         ku_text = "کشیدگی کمتر از نرمال است."
 
     else:
@@ -503,8 +531,8 @@ def describe_shape(data):
 
     # نرمال بودن به صورت تقریبی و با دو شرط بررسی میشه
     normal = (
-        abs(skew) < 1
-        and abs(excess) < 2
+        abs(skew) < 0.7
+        and abs(excess) < 1.5
     )
 
     if normal:
@@ -880,14 +908,9 @@ def mode_text(mode):
     if isinstance(mode, str):
         return mode
 
-    text = "، ".join(
-        fmt(x) for x in mode[:3]
+    return "، ".join(
+        fmt(x) for x in mode
     )
-
-    if len(mode) > 3:
-        text += " ..."
-
-    return text
 
 
 def frequency_rows(data):
@@ -958,7 +981,7 @@ def make_categories(data):
     return names, counts
 
 
-def draw_charts(ax, kind, data):
+def draw_charts(ax, kind, data, pie_radius=1.0):
 
     data = np.asarray(
         data,
@@ -1017,6 +1040,7 @@ def draw_charts(ax, kind, data):
             colors=PIE[:len(counts[mask])],
             autopct="%1.1f%%",
             startangle=90,
+            radius=pie_radius,
             textprops={"fontsize": 9}
         )
 
@@ -1090,13 +1114,19 @@ def draw_charts(ax, kind, data):
 
     elif kind == "box":
 
+        from matplotlib.lines import Line2D
+        from matplotlib.patches import Patch
+
         ax.boxplot(
             data,
             vert=False,
             patch_artist=True,
             showmeans=True,
+            showfliers=True,
+            whis=1.5,
             boxprops={
-                "facecolor": "#C7D6F8"
+                "facecolor": "#C7D6F8",
+                "edgecolor": "#64748B"
             },
             medianprops={
                 "color": RED,
@@ -1105,8 +1135,78 @@ def draw_charts(ax, kind, data):
             meanprops={
                 "marker": "D",
                 "markerfacecolor": WHITE,
-                "markeredgecolor": TXT
+                "markeredgecolor": TXT,
+                "markersize": 6
+            },
+            whiskerprops={
+                "color": "#64748B",
+                "linewidth": 1.2
+            },
+            capprops={
+                "color": "#64748B",
+                "linewidth": 1.2
+            },
+            flierprops={
+                "marker": "o",
+                "markerfacecolor": ORANGE,
+                "markeredgecolor": ORANGE,
+                "markersize": 4,
+                "alpha": 0.8
             }
+        )
+
+        legend_items = [
+            Patch(
+                facecolor="#C7D6F8",
+                edgecolor="#64748B",
+                label="Q1–Q3"
+            ),
+            Line2D(
+                [0], [0],
+                color=RED,
+                linewidth=2,
+                label="Median"
+            ),
+            Line2D(
+                [0], [0],
+                marker="D",
+                linestyle="None",
+                markerfacecolor=WHITE,
+                markeredgecolor=TXT,
+                markersize=6,
+                label="Mean"
+            ),
+            Line2D(
+                [0], [0],
+                color="#64748B",
+                linewidth=1.2,
+                label="Whiskers"
+            ),
+            Line2D(
+                [0], [0],
+                marker="o",
+                linestyle="None",
+                markerfacecolor=ORANGE,
+                markeredgecolor=ORANGE,
+                markersize=4,
+                label="Outliers"
+            )
+        ]
+
+        ax.legend(
+            handles=legend_items,
+            loc="upper right",
+            ncol=2,
+            fontsize=7,
+            frameon=True,
+            fancybox=True,
+            framealpha=0.95,
+            facecolor=WHITE,
+            edgecolor=LINE,
+            borderpad=0.6,
+            labelspacing=0.4,
+            handlelength=1.5,
+            columnspacing=0.8
         )
 
         ax.set_xlabel(
@@ -1648,6 +1748,398 @@ TABS = [
     ("شکل توزیع", tab_shape),
     ("مصورسازی", tab_plots)
 ]
+
+
+
+def rtl(value):
+    value = str(value)
+    if arabic_reshaper is not None and get_display is not None:
+        return get_display(arabic_reshaper.reshape(value))
+    return value
+
+
+def export_pdf(data, parent):
+    if data is None:
+        messagebox.showwarning(
+            "گزارش PDF",
+            "ابتدا داده‌ها را تحلیل کنید.",
+            parent=parent
+        )
+        return
+
+    data = np.asarray(data, dtype=float)
+
+    if len(data) < 2 or not np.all(np.isfinite(data)):
+        messagebox.showerror(
+            "خطا",
+            "داده‌های معتبر برای تهیه گزارش وجود ندارد.",
+            parent=parent
+        )
+        return
+
+    if arabic_reshaper is None or get_display is None:
+        messagebox.showerror(
+            "کتابخانه‌های موردنیاز",
+            "برای نمایش صحیح فارسی در PDF، این دستور را در ترمینال اجرا کنید:\n\npip install arabic-reshaper python-bidi",
+            parent=parent
+        )
+        return
+
+    output_path = filedialog.asksaveasfilename(
+        parent=parent,
+        title="ذخیره گزارش آماری",
+        defaultextension=".pdf",
+        filetypes=[("PDF", "*.pdf")],
+        initialfile="Statistics_Report.pdf"
+    )
+
+    if not output_path:
+        return
+
+    base_path, extension = os.path.splitext(output_path)
+    candidate_path = output_path
+    counter = 1
+
+    while os.path.exists(candidate_path):
+        candidate_path = f"{base_path}{counter}{extension}"
+        counter += 1
+
+    output_path = candidate_path
+
+    font_candidates = [
+        r"C:\Windows\Fonts\tahoma.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\Arial.ttf",
+        r"C:\Windows\Fonts\calibri.ttf"
+    ]
+
+    font_path = next(
+        (path for path in font_candidates if os.path.isfile(path)),
+        None
+    )
+
+    if font_path is None:
+        font_path = filedialog.askopenfilename(
+            parent=parent,
+            title="انتخاب فونت فارسی",
+            filetypes=[("TrueType Font", "*.ttf")]
+        )
+
+    if not font_path:
+        return
+
+    try:
+        pdfmetrics.registerFont(TTFont("StatisticsFont", font_path))
+
+        navy = colors.HexColor("#101A4F")
+        blue = colors.HexColor("#1D5FD1")
+        violet = colors.HexColor("#4F46E5")
+        pale = colors.HexColor("#E9ECFA")
+        line = colors.HexColor("#DDE3F2")
+        muted = colors.HexColor("#5B6485")
+        white = colors.white
+
+        title_style = ParagraphStyle(
+            "StatisticsTitle",
+            fontName="StatisticsFont",
+            fontSize=23,
+            leading=34,
+            alignment=TA_CENTER,
+            textColor=navy,
+            spaceAfter=12
+        )
+
+        subtitle_style = ParagraphStyle(
+            "StatisticsSubtitle",
+            fontName="StatisticsFont",
+            fontSize=13,
+            leading=22,
+            alignment=TA_CENTER,
+            textColor=muted
+        )
+
+        section_style = ParagraphStyle(
+            "StatisticsSection",
+            fontName="StatisticsFont",
+            fontSize=15,
+            leading=24,
+            alignment=TA_RIGHT,
+            textColor=blue,
+            spaceBefore=10,
+            spaceAfter=8
+        )
+
+        normal_style = ParagraphStyle(
+            "StatisticsNormal",
+            fontName="StatisticsFont",
+            fontSize=10,
+            leading=18,
+            alignment=TA_RIGHT,
+            textColor=navy
+        )
+
+        small_style = ParagraphStyle(
+            "StatisticsSmall",
+            fontName="StatisticsFont",
+            fontSize=8,
+            leading=13,
+            alignment=TA_CENTER,
+            textColor=navy
+        )
+
+        header_style = ParagraphStyle(
+            "StatisticsHeader",
+            fontName="StatisticsFont",
+            fontSize=8,
+            leading=13,
+            alignment=TA_CENTER,
+            textColor=white
+        )
+
+        def para(value, style=normal_style):
+            shaped = rtl(value)
+            return Paragraph(escape(shaped), style)
+
+        def section(title):
+            return [
+                Spacer(1, 7),
+                para(title, section_style)
+            ]
+
+        def make_table(headers, rows, widths=None):
+            table_data = [
+                [para(item, header_style) for item in reversed(headers)]
+            ]
+
+            for row in rows:
+                table_data.append([
+                    para(item, small_style)
+                    for item in reversed(row)
+                ])
+
+            table = Table(
+                table_data,
+                colWidths=widths,
+                repeatRows=1,
+                hAlign="RIGHT"
+            )
+
+            table.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), blue),
+                ("TEXTCOLOR", (0, 0), (-1, 0), white),
+                ("BACKGROUND", (0, 1), (-1, -1), white),
+                ("GRID", (0, 0), (-1, -1), 0.45, line),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [white, pale])
+            ]))
+            return table
+
+        def footer(canvas, doc):
+            canvas.saveState()
+            canvas.setStrokeColor(line)
+            canvas.setLineWidth(0.6)
+            canvas.line(1.7 * cm, 1.35 * cm, A4[0] - 1.7 * cm, 1.35 * cm)
+            canvas.setFont("StatisticsFont", 8)
+            canvas.setFillColor(muted)
+            page_text = rtl(f"گزارش Statistics | صفحه {doc.page}")
+            canvas.drawRightString(A4[0] - 1.7 * cm, 0.9 * cm, page_text)
+            canvas.restoreState()
+
+        min1, max1, mean1, median1, mode1, trimmed_mean = mk(data)
+        (
+            var_population,
+            var_sample,
+            std_population,
+            std_sample,
+            data_range,
+            q1,
+            q3,
+            iqr,
+            cv_population,
+            cv_sample
+        ) = vp(data)
+
+        q1, q2, q3, deciles = mp(data)
+        shape = describe_shape(data)
+
+        story = []
+
+        story.extend([
+            Spacer(1, 3.0 * cm),
+            para("Statistics", title_style),
+            para("گزارش جامع آمار توصیفی", title_style),
+            para("Descriptive Statistics Toolkit", subtitle_style),
+            Spacer(1, 1.2 * cm),
+            para(f"تاریخ تهیه گزارش: {datetime.now().strftime('%Y/%m/%d - %H:%M')}", subtitle_style),
+            Spacer(1, 0.5 * cm),
+            para(f"تعداد مشاهدات: {len(data)}", subtitle_style),
+            Spacer(1, 0.3 * cm),
+            para(f"تعداد مقادیر متمایز: {len(np.unique(data))}", subtitle_style),
+            PageBreak()
+        ])
+
+        story.extend(section("۱. معرفی مجموعه داده و شاخص‌های مرکزی"))
+        story.append(para(
+            f"این گزارش بر اساس {len(data)} مشاهده عددی تهیه شده است. "
+            f"کمترین مقدار داده‌ها {fmt(min1)} و بیشترین مقدار آن‌ها {fmt(max1)} است."
+        ))
+        story.append(Spacer(1, 8))
+        story.append(make_table(
+            ["شاخص", "مقدار"],
+            [
+                ("تعداد مشاهدات", str(len(data))),
+                ("کمترین مقدار", fmt(min1)),
+                ("بیشترین مقدار", fmt(max1)),
+                ("میانگین", fmt(mean1)),
+                ("میانه", fmt(median1)),
+                ("مد", mode_text(mode1)),
+                ("میانگین تعدیل‌شده ۵٪", fmt(trimmed_mean))
+            ],
+            [8 * cm, 8 * cm]
+        ))
+
+        story.extend(section("۲. جدول توزیع فراوانی"))
+        frequency = frequency_rows(data)
+        story.append(make_table(
+            [
+                "مقدار",
+                "فراوانی مطلق",
+                "فراوانی نسبی",
+                "فراوانی تجمعی",
+                "فراوانی نسبی تجمعی"
+            ],
+            frequency,
+            [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 4.0 * cm]
+        ))
+
+        story.extend(section("۳. شاخص‌های پراکندگی"))
+        story.append(make_table(
+            ["شاخص", "مقدار"],
+            [
+                ("واریانس جامعه", fmt(var_population)),
+                ("واریانس نمونه", fmt(var_sample)),
+                ("انحراف معیار جامعه", fmt(std_population)),
+                ("انحراف معیار نمونه", fmt(std_sample)),
+                ("دامنه تغییرات", fmt(data_range)),
+                ("دامنه میان‌چارکی (IQR)", fmt(iqr)),
+                ("ضریب تغییرات جامعه", fmt(cv_population) + ("٪" if cv_population is not None else "")),
+                ("ضریب تغییرات نمونه", fmt(cv_sample) + ("٪" if cv_sample is not None else ""))
+            ],
+            [8 * cm, 8 * cm]
+        ))
+
+        story.extend(section("۴. چارک‌ها"))
+        story.append(make_table(
+            ["چارک", "مقدار"],
+            [
+                ("چارک اول (Q1)", fmt(q1)),
+                ("چارک دوم (Q2)", fmt(q2)),
+                ("چارک سوم (Q3)", fmt(q3))
+            ],
+            [8 * cm, 8 * cm]
+        ))
+
+        story.extend(section("۵. دهک‌ها"))
+        story.append(make_table(
+            ["دهک", "مقدار"],
+            [
+                (f"دهک {index + 1}", fmt(value))
+                for index, value in enumerate(deciles)
+            ],
+            [8 * cm, 8 * cm]
+        ))
+
+        story.extend(section("۶. تحلیل شکل توزیع"))
+        if shape is None:
+            story.append(para(
+                "تمام داده‌ها برابر هستند؛ بنابراین چولگی و کشیدگی قابل محاسبه نیست."
+            ))
+        else:
+            skew, kurt, excess, skew_text, kurt_text, interpretation, normal = shape
+            story.append(make_table(
+                ["شاخص", "مقدار"],
+                [
+                    ("چولگی", fmt(skew)),
+                    ("کشیدگی", fmt(kurt)),
+                    ("کشیدگی اضافی", fmt(excess)),
+                    ("وضعیت تقریبی", "مشابه توزیع نرمال" if normal else "متفاوت از توزیع نرمال")
+                ],
+                [8 * cm, 8 * cm]
+            ))
+            story.append(Spacer(1, 8))
+            story.append(para(skew_text))
+            story.append(para(kurt_text))
+            story.append(para(interpretation))
+
+        story.append(PageBreak())
+        story.extend(section("۷. نمودارهای آماری"))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for index, (kind, chart_title) in enumerate(CHARTS):
+                if index > 0 and index % 2 == 0:
+                    story.append(PageBreak())
+
+                fig, ax = plt.subplots(figsize=(8.2, 3.6), dpi=150)
+                fig.patch.set_facecolor("white")
+                draw_charts(ax, kind, data, pie_radius=1.18 if kind == "pie" else 1.0)
+                ax.set_title(chart_title, fontsize=12, color="#101A4F", pad=12)
+                fig.tight_layout()
+
+                image_path = os.path.join(temp_dir, f"chart_{index}.png")
+                fig.savefig(
+                    image_path,
+                    dpi=160,
+                    bbox_inches="tight",
+                    facecolor="white"
+                )
+                plt.close(fig)
+
+                story.append(para(chart_title, section_style))
+                chart_image = Image(
+                    image_path,
+                    width=16.2 * cm,
+                    height=7.0 * cm,
+                    kind="proportional"
+                )
+                chart_image.hAlign = "CENTER"
+                story.append(chart_image)
+                story.append(Spacer(1, 8))
+
+            doc = SimpleDocTemplate(
+                output_path,
+                pagesize=A4,
+                rightMargin=1.7 * cm,
+                leftMargin=1.7 * cm,
+                topMargin=1.7 * cm,
+                bottomMargin=1.8 * cm,
+                title="Descriptive Statistics Report",
+                author="Statistics"
+            )
+
+            doc.build(
+                story,
+                onFirstPage=footer,
+                onLaterPages=footer
+            )
+
+        messagebox.showinfo(
+            "گزارش آماده شد",
+            f"گزارش PDF با موفقیت ذخیره شد:\n{output_path}",
+            parent=parent
+        )
+
+    except Exception as error:
+        messagebox.showerror(
+            "خطا در تهیه گزارش PDF",
+            str(error),
+            parent=parent
+        )
+
 
 
 def run_app():
@@ -2557,6 +3049,15 @@ def run_app():
         text_color=MUTED,
         border=LINE
     ).pack(side="right")
+
+    make_button(
+        head,
+        "دانلود گزارش PDF",
+        BLUE,
+        lambda: export_pdf(data_state["data"], win),
+        width=190,
+        height=48
+    ).pack(side="left")
 
     tk.Label(
         head,
