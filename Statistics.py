@@ -64,6 +64,18 @@ PIE = [
 ]
 
 
+CHARTS = [
+    ("bar", "نمودار میله‌ای"),
+    ("pie", "نمودار دایره‌ای"),
+    ("hist", "هیستوگرام و منحنی نرمال"),
+    ("box", "نمودار جعبه‌ای"),
+    ("kde", "منحنی چگالی"),
+    ("poly", "چندضلعی فراوانی")
+]
+
+
+
+
 class ScrollableFrame(tk.Frame):
 
     def __init__(self, parent, bg=BG):
@@ -503,55 +515,72 @@ def describe_shape(data):
 
     skew, kurt, excess = shape
 
-    if abs(skew) < 0.5:
-        sk_text = "توزیع تقریباً متقارن است."
-
+    # تعیین جهت چولگی
+    if skew > 0:
+        side = "راست (مثبت)"
+    elif skew < 0:
+        side = "چپ (منفی)"
     else:
+        side = "بدون چولگی"
 
-        side = "راست" if skew > 0 else "چپ"
+    # تعیین شدت چولگی
+    if abs(skew) < 0.5:
+        strength = "ناچیز"
+    elif abs(skew) < 1:
+        strength = "متوسط"
+    else:
+        strength = "شدید"
 
-        strength = (
-            "متوسط"
-            if abs(skew) < 1
-            else "شدید"
-        )
-
+    if skew == 0:
+        sk_text = "توزیع بدون چولگی است."
+    else:
         sk_text = (
-            f"توزیع دارای چولگی {strength} به سمت {side} است."
+            f"جهت چولگی: {side} | "
+            f"شدت چولگی: {strength}"
         )
 
+    # تفسیر کشیدگی
     if excess > 0.5:
-        ku_text = "کشیدگی بیشتر از نرمال است."
+        ku_text = "کشیدگی بیشتر از توزیع نرمال است."
 
     elif excess < -0.5:
-        ku_text = "کشیدگی کمتر از نرمال است."
+        ku_text = "کشیدگی کمتر از توزیع نرمال است."
 
     else:
-        ku_text = "کشیدگی نزدیک به نرمال است."
+        ku_text = "کشیدگی نزدیک به توزیع نرمال است."
 
-    # نرمال بودن به صورت تقریبی و با دو شرط بررسی میشه
+    # بررسی تقریبی شباهت به توزیع نرمال
     normal = (
-        abs(skew) < 0.7
-        and abs(excess) < 1.5
+        abs(skew) < 0.5
+        and abs(excess) < 1
     )
 
+    # نتیجه نهایی
     if normal:
         result = (
-            "توزیع از نظر چولگی و کشیدگی تقریباً مشابه توزیع نرمال است."
-        )
-
-    elif abs(skew) >= 1:
-
-        side = "راست" if skew > 0 else "چپ"
-
-        result = (
-            f"توزیع دارای چولگی به سمت {side} است و با توزیع نرمال تفاوت دارد."
+            "توزیع از نظر چولگی و کشیدگی "
+            "تقریباً مشابه توزیع نرمال است."
         )
 
     else:
-        result = (
-            "کشیدگی توزیع با توزیع نرمال تفاوت دارد."
-        )
+        descriptions = []
+
+        if abs(skew) >= 0.5:
+            descriptions.append(
+                f"توزیع دارای چولگی به سمت {side} است."
+            )
+
+        else:
+            descriptions.append(
+                "چولگی توزیع ناچیز و شکل آن تقریباً متقارن است."
+            )
+
+        if excess > 0.5:
+            descriptions.append(
+                "کشیدگی توزیع بیشتر از نرمال است."
+            )
+
+        result = " ".join(descriptions)
 
     return (
         skew,
@@ -1576,7 +1605,15 @@ def tab_shape(parent, payload):
 
         return
 
-    skew, kurt, excess, sk_text, ku_text, result, normal = shape
+    (
+        skew,
+        kurt,
+        excess,
+        sk_text,
+        ku_text,
+        result,
+        normal
+    ) = shape
 
     box_grid(
         hold,
@@ -1592,6 +1629,36 @@ def tab_shape(parent, payload):
         4
     ).pack(fill="x")
 
+    heading(
+        hold,
+        "تحلیل چولگی"
+    )
+
+    note(
+        hold,
+        sk_text,
+        GREEN if abs(skew) < 0.5 else ORANGE
+    )
+
+    # نمایش تحلیل کشیدگی فقط برای حالت نزدیک یا بیشتر از نرمال
+    # در حالت کشیدگی کمتر، این بخش در رابط کاربری نمایش داده نمی‌شود.
+    if excess >= -0.5:
+        heading(
+            hold,
+            "تحلیل کشیدگی"
+        )
+
+        note(
+            hold,
+            ku_text,
+            GREEN if abs(excess) <= 0.5 else ORANGE
+        )
+
+    heading(
+        hold,
+        "نتیجه تحلیل"
+    )
+
     tk.Label(
         hold,
         text=result,
@@ -1602,7 +1669,7 @@ def tab_shape(parent, payload):
         justify="right"
     ).pack(
         anchor="e",
-        pady=(12, 8)
+        pady=(5, 12)
     )
 
     heading(
@@ -1641,15 +1708,6 @@ def tab_shape(parent, payload):
         pady=5
     )
 
-
-CHARTS = [
-    ("bar", "نمودار میله‌ای فراوانی"),
-    ("pie", "نمودار دایره‌ای"),
-    ("hist", "هیستوگرام"),
-    ("box", "نمودار جعبه‌ای"),
-    ("kde", "نمودار چگالی KDE"),
-    ("poly", "چندضلعی فراوانی")
-]
 
 
 def tab_plots(parent, payload):
