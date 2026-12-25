@@ -10,6 +10,7 @@ import seaborn as sns
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
+from PIL import Image as PILImage, ImageDraw, ImageTk
 
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -55,7 +56,45 @@ ORANGE = "#B54708"
 WHITE = "#FFFFFF"
 PALE = "#E9ECFA"
 
-FONT = "B Koodak"
+FONT = "Tahoma"
+
+def enable_hd():
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            ctypes.windll.user32.SetProcessDPIAware()
+        hdc = ctypes.windll.user32.GetDC(0)
+        dpi = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)
+        ctypes.windll.user32.ReleaseDC(0, hdc)
+        return dpi / 96
+    except Exception:
+        return 1.0
+
+
+SCALE = enable_hd()
+
+
+def px(value):
+    return int(round(value * SCALE))
+
+
+def pick_font():
+    global FONT
+    installed = set(tkfont.families())
+    for name in ("Vazirmatn", "Vazir", "Segoe UI", "Tahoma"):
+        if name in installed:
+            FONT = name
+            return
+
+
+def shade(color):
+    if color.upper() == WHITE:
+        return PALE
+    parts = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{int(c * 0.86):02X}" for c in parts)
+
 
 PIE = [
     "#1D5FD1", "#4F46E5", "#0EA5E9", "#10B981",
@@ -72,8 +111,6 @@ CHARTS = [
     ("kde", "منحنی چگالی"),
     ("poly", "چندضلعی فراوانی")
 ]
-
-
 
 
 class ScrollableFrame(tk.Frame):
@@ -171,16 +208,21 @@ class ScrollableFrame(tk.Frame):
         return "break"
 
 
-def vr(size1, vr1):
+def vr(size1, low1, high1):
 
-    if size1 <= 0 or vr1 < 0:
+    if size1 <= 0:
         raise ValueError(
-            "تعداد داده‌ها باید مثبت و حد بالای بازه نامنفی باشد."
+            "تعداد داده‌ها باید مثبت باشد."
+        )
+
+    if low1 > high1:
+        raise ValueError(
+            "حد پایین بازه نباید از حد بالا بیشتر باشد."
         )
 
     return np.random.randint(
-        0,
-        vr1 + 1,
+        low1,
+        high1 + 1,
         size=size1
     )
 
@@ -257,7 +299,7 @@ def vf(file_path):
             "فرمت فایل پشتیبانی نمی‌شود."
         )
 
-    numeric_columns = []
+    numeric_columns = {}
 
     for column in table.columns:
 
@@ -270,26 +312,89 @@ def vf(file_path):
         valid = converted.dropna()
 
         if len(valid) > 0:
-            numeric_columns.append(
-                valid.to_numpy()
-            )
+            numeric_columns[str(column)] = valid.to_numpy(dtype=float)
 
     if not numeric_columns:
         raise ValueError(
             "در فایل انتخاب‌شده ستون عددی پیدا نشد."
         )
 
-    # همه ستون‌های عددی را به یک آرایه تبدیل می‌کنیم تا تحلیل روی کل داده‌ها انجام بشه
-    values = np.concatenate(
-        numeric_columns
-    ).astype(float)
+    return numeric_columns
 
-    if not np.all(np.isfinite(values)):
-        raise ValueError(
-            "فایل دارای مقادیر نامعتبر یا نامتناهی است."
-        )
 
-    return values
+def choose_columns(parent, names):
+
+    dialog = tk.Toplevel(parent, bg=BG, padx=px(20), pady=px(16))
+    dialog.title("انتخاب ستون")
+    dialog.resizable(False, False)
+    dialog.transient(parent)
+
+    tk.Label(
+        dialog,
+        text="ستون‌هایی که باید تحلیل شوند را انتخاب کنید:",
+        font=(FONT, 13, "bold"),
+        bg=BG,
+        fg=TXT
+    ).pack(anchor="e", pady=(0, 8))
+
+    frame = tk.Frame(dialog, bg=BG)
+    frame.pack(fill="both", expand=True)
+
+    listbox = tk.Listbox(
+        frame,
+        selectmode="multiple",
+        height=min(len(names), 10),
+        font=(FONT, 13),
+        bg=WHITE,
+        fg=TXT,
+        selectbackground=VIOLET,
+        selectforeground=WHITE,
+        relief="flat",
+        justify="right",
+        activestyle="none",
+        exportselection=False
+    )
+
+    scrollbar = ttk.Scrollbar(frame, orient="vertical", command=listbox.yview)
+    listbox.configure(yscrollcommand=scrollbar.set)
+    scrollbar.pack(side="left", fill="y")
+    listbox.pack(side="left", fill="both", expand=True)
+
+    for name in names:
+        listbox.insert("end", name)
+
+    selected = []
+
+    def confirm():
+        selected.extend(names[i] for i in listbox.curselection())
+
+        if not selected:
+            messagebox.showwarning(
+                "انتخاب ستون",
+                "حداقل یک ستون را انتخاب کنید.",
+                parent=dialog
+            )
+            return
+
+        dialog.destroy()
+
+    make_button(
+        dialog,
+        "تأیید",
+        VIOLET,
+        confirm,
+        width=160,
+        height=44
+    ).pack(pady=(12, 0))
+
+    dialog.bind("<Return>", lambda e: confirm())
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    dialog.wait_visibility()
+    dialog.grab_set()
+    listbox.focus_set()
+    parent.wait_window(dialog)
+
+    return selected
 
 
 # محاسبه فراوانی مطلق، نسبی و تجمعی
@@ -593,240 +698,114 @@ def describe_shape(data):
     )
 
 
-def rounded_rect(
-    cv,
-    x1,
-    y1,
-    x2,
-    y2,
-    r,
-    color,
-    tag=""
-):
-
-    pts = [
-        x1 + r, y1,
-        x2 - r, y1,
-        x2, y1,
-        x2, y1 + r,
-        x2, y2 - r,
-        x2, y2,
-        x2 - r, y2,
-        x1 + r, y2,
-        x1, y2,
-        x1, y2 - r,
-        x1, y1 + r,
-        x1, y1
-    ]
-
-    return cv.create_polygon(
-        pts,
-        smooth=True,
+def round_image(width, height, radius, color, line=None, outside=None):
+    k = 4
+    image = PILImage.new("RGBA", (width * k, height * k), outside or (0, 0, 0, 0))
+    ImageDraw.Draw(image).rounded_rectangle(
+        (0, 0, width * k - 1, height * k - 1),
+        radius=radius * k,
         fill=color,
-        outline="",
-        tags=tag
+        outline=line,
+        width=max(1, px(1)) * k if line else 0
     )
+    return image.resize((width, height), PILImage.LANCZOS)
+
+
+def rounded_rect(cv, x1, y1, x2, y2, r, color, tag=""):
+    size = (int(x2 - x1), int(y2 - y1))
+    normal = ImageTk.PhotoImage(round_image(*size, r, color), master=cv)
+    item = cv.create_image(x1, y1, image=normal, anchor="nw", tags=tag)
+    if not hasattr(cv, "_images"):
+        cv._images = []
+        cv._faces = {}
+    cv._images.append(normal)
+    if "face" in tag:
+        hover = ImageTk.PhotoImage(round_image(*size, r, shade(color)), master=cv)
+        cv._faces[item] = (normal, hover)
+    return item
+
+
+def hex_color(widget, color):
+    return "#" + "".join(f"{c >> 8:02X}" for c in widget.winfo_rgb(color))
+
+
+def round_corners(widget, radius=14, inside=None, line=LINE):
+    r = px(radius)
+    inside = inside or str(widget.cget("bg"))
+    outside = str(widget.master.cget("bg"))
+    inside, outside, line = (
+        hex_color(widget, c) for c in (inside, outside, line)
+    )
+    full = round_image(2 * r, 2 * r, r, inside, line, outside)
+    if not hasattr(widget, "_corners"):
+        widget._corners = [
+            tk.Label(widget, bd=0, padx=0, pady=0, highlightthickness=0)
+            for _ in range(4)
+        ]
+    spots = [(0, 0, "nw"), (1, 0, "ne"), (0, 1, "sw"), (1, 1, "se")]
+    for label, (x, y, anchor) in zip(widget._corners, spots):
+        part = full.crop((x * r, y * r, (x + 1) * r, (y + 1) * r))
+        label.image = ImageTk.PhotoImage(part, master=widget)
+        label.configure(image=label.image)
+        label.place(relx=x, rely=y, anchor=anchor, bordermode="outside")
+        label.lift()
 
 
 def make_clickable(cv, cmd):
+    def hover(index, cursor):
+        for item, images in cv._faces.items():
+            cv.itemconfigure(item, image=images[index])
+        cv.config(cursor=cursor)
 
-    cv.tag_bind(
-        "btn",
-        "<Button-1>",
-        lambda e: cmd()
-    )
-
-    cv.tag_bind(
-        "btn",
-        "<Enter>",
-        lambda e: cv.config(cursor="hand2")
-    )
-
-    cv.tag_bind(
-        "btn",
-        "<Leave>",
-        lambda e: cv.config(cursor="")
-    )
+    cv.tag_bind("btn", "<Button-1>", lambda e: cmd())
+    cv.tag_bind("btn", "<Enter>", lambda e: hover(1, "hand2"))
+    cv.tag_bind("btn", "<Leave>", lambda e: hover(0, ""))
 
 
-def make_button(
-    parent,
-    text,
-    color,
-    cmd,
-    width=230,
-    height=48,
-    text_color="white",
-    border=None
-):
-
-    cv = tk.Canvas(
-        parent,
-        width=width,
-        height=height,
-        bg=BG,
-        highlightthickness=0
-    )
-
+def make_button(parent, text, color, cmd, width=230, height=48,
+                text_color="white", border=None):
+    w, h = px(width), px(height)
+    cv = tk.Canvas(parent, width=w, height=h, bg=parent.cget("bg"),
+                   highlightthickness=0)
     if border:
-
-        rounded_rect(
-            cv,
-            0, 0,
-            width, height,
-            14,
-            border,
-            "btn"
-        )
-
-        rounded_rect(
-            cv,
-            2, 2,
-            width - 2,
-            height - 2,
-            13,
-            color,
-            "btn"
-        )
-
+        rounded_rect(cv, 0, 0, w, h, px(14), border, "btn")
+        b = px(2)
+        rounded_rect(cv, b, b, w - b, h - b, px(13), color, ("btn", "face"))
     else:
-
-        rounded_rect(
-            cv,
-            0, 0,
-            width, height,
-            14,
-            color,
-            "btn"
-        )
-
-    cv.create_text(
-        width / 2,
-        height / 2,
-        text=text,
-        font=(FONT, 14, "bold"),
-        fill=text_color,
-        tags="btn"
-    )
-
-    make_clickable(
-        cv,
-        cmd
-    )
-
+        rounded_rect(cv, 0, 0, w, h, px(14), color, ("btn", "face"))
+    cv.create_text(w / 2, h / 2, text=text, font=(FONT, 13, "bold"),
+                   fill=text_color, tags="btn")
+    make_clickable(cv, cmd)
     return cv
 
 
-def make_card(
-    parent,
-    title,
-    sub,
-    btn_text,
-    color,
-    cmd
-):
-
-    cv = tk.Canvas(
-        parent,
-        width=340,
-        height=270,
-        bg=BG,
-        highlightthickness=0
-    )
-
-    cv.pack(
-        side="left",
-        padx=12
-    )
-
-    rounded_rect(
-        cv,
-        0, 0,
-        340, 270,
-        25,
-        LINE
-    )
-
-    rounded_rect(
-        cv,
-        2, 2,
-        338, 268,
-        24,
-        WHITE
-    )
-
-    cv.create_text(
-        170, 85,
-        text=title,
-        font=(FONT, 18, "bold"),
-        fill=TXT
-    )
-
-    cv.create_text(
-        170, 120,
-        text=sub,
-        font=(FONT, 13, "bold"),
-        fill=MUTED
-    )
-
-    rounded_rect(
-        cv,
-        55, 160,
-        285, 208,
-        14,
-        color,
-        "btn"
-    )
-
-    cv.create_text(
-        170, 184,
-        text=btn_text,
-        font=(FONT, 15, "bold"),
-        fill=WHITE,
-        tags="btn"
-    )
-
-    make_clickable(
-        cv,
-        cmd
-    )
-
+def make_card(parent, title, sub, btn_text, color, cmd):
+    cv = tk.Canvas(parent, width=px(340), height=px(250), bg=BG,
+                   highlightthickness=0)
+    cv.pack(side="left", padx=px(12))
+    rounded_rect(cv, 0, 0, px(340), px(250), px(25), LINE)
+    rounded_rect(cv, 1, 1, px(340) - 1, px(250) - 1, px(24), WHITE)
+    cv.create_text(px(170), px(65), text=title, font=(FONT, 17, "bold"), fill=TXT)
+    cv.create_text(px(170), px(110), text=sub, font=(FONT, 11), fill=MUTED,
+                   width=px(300), justify="center")
+    rounded_rect(cv, px(55), px(160), px(285), px(208), px(14), color,
+                 ("btn", "face"))
+    cv.create_text(px(170), px(184), text=btn_text, font=(FONT, 13, "bold"),
+                   fill=WHITE, tags="btn")
+    make_clickable(cv, cmd)
     return cv
 
 
 def value_box(parent, name, value):
-
-    box = tk.Frame(
-        parent,
-        bg=WHITE,
-        highlightbackground=LINE,
-        highlightthickness=1
-    )
-
-    tk.Label(
-        box,
-        text=name,
-        font=(FONT, 13, "bold"),
-        bg=WHITE,
-        fg=MUTED,
-        wraplength=190,
-        justify="center"
-    ).pack(
-        pady=(9, 2)
-    )
-
-    tk.Label(
-        box,
-        text=value,
-        font=(FONT, 17, "bold"),
-        bg=WHITE,
-        fg=TXT,
-        wraplength=190,
-        justify="center"
-    ).pack(
-        pady=(0, 9)
-    )
-
+    box = tk.Frame(parent, bg=WHITE, highlightbackground=LINE,
+                   highlightthickness=1)
+    for text, font, fg, pad in (
+        (name, (FONT, 11), MUTED, (px(12), px(2))),
+        (value, (FONT, 17, "bold"), TXT, (0, px(12))),
+    ):
+        tk.Label(box, text=text, font=font, bg=WHITE, fg=fg,
+                 wraplength=px(190), justify="center").pack(pady=pad)
+    round_corners(box)
     return box
 
 
@@ -880,19 +859,8 @@ def heading(parent, text):
 
 
 def note(parent, text, color=MUTED):
-
-    tk.Label(
-        parent,
-        text=text,
-        font=(FONT, 13, "bold"),
-        bg=BG,
-        fg=color,
-        wraplength=900,
-        justify="right"
-    ).pack(
-        anchor="e",
-        pady=(3, 0)
-    )
+    tk.Label(parent, text=text, font=(FONT, 12), bg=BG, fg=color,
+             wraplength=px(900), justify="right").pack(anchor="e", pady=(3, 0))
 
 
 def new_holder(parent, padx=25):
@@ -1424,9 +1392,11 @@ def tab_basic(parent, payload):
 
     border = tk.Frame(
         hold,
-        bg=LINE,
-        padx=1,
-        pady=1
+        bg=WHITE,
+        highlightbackground=LINE,
+        highlightthickness=1,
+        padx=px(10),
+        pady=px(10)
     )
 
     border.pack(
@@ -1490,6 +1460,8 @@ def tab_basic(parent, payload):
         fill="both",
         expand=True
     )
+
+    round_corners(border)
 
     for row in frequency_rows(data):
 
@@ -1709,7 +1681,6 @@ def tab_shape(parent, payload):
     )
 
 
-
 def tab_plots(parent, payload):
 
     data = payload["data"]
@@ -1758,7 +1729,7 @@ def tab_plots(parent, payload):
         tk.Label(
             card,
             text=title,
-            font=(FONT, 14, "bold"),
+            font=(FONT, 14),
             bg=WHITE,
             fg=TXT
         ).pack(
@@ -1795,9 +1766,11 @@ def tab_plots(parent, payload):
         canvas.get_tk_widget().pack(
             fill="both",
             expand=True,
-            padx=5,
-            pady=4
+            padx=px(8),
+            pady=px(8)
         )
+
+        round_corners(card)
 
 
 TABS = [
@@ -1806,7 +1779,6 @@ TABS = [
     ("شکل توزیع", tab_shape),
     ("مصورسازی", tab_plots)
 ]
-
 
 
 def rtl(value):
@@ -2199,15 +2171,14 @@ def export_pdf(data, parent):
         )
 
 
-
 def run_app():
 
     win = tk.Tk()
 
     win.title("Statistics")
 
-    win.geometry("1200x750")
-    win.minsize(1000, 650)
+    win.geometry(f"{px(1200)}x{px(750)}")
+    win.minsize(min(px(1000), win.winfo_screenwidth() - 80), min(px(650), win.winfo_screenheight() - 120))
 
     win.after(
         100,
@@ -2216,11 +2187,8 @@ def run_app():
 
     win.configure(bg=BG)
 
-    win.tk.call(
-        "tk",
-        "scaling",
-        1.15
-    )
+    win.tk.call("tk", "scaling", 1.25 * SCALE)
+    pick_font()
 
     for font_name in (
         "TkDefaultFont",
@@ -2250,8 +2218,8 @@ def run_app():
 
     st.configure(
         "Treeview",
-        font=(FONT, 13, "bold"),
-        rowheight=34,
+        font=(FONT, 13),
+        rowheight=px(34),
         background=WHITE,
         fieldbackground=WHITE,
         foreground=TXT,
@@ -2260,7 +2228,7 @@ def run_app():
 
     st.configure(
         "Treeview.Heading",
-        font=(FONT, 14, "bold"),
+        font=(FONT, 14),
         background=PALE,
         foreground=TXT,
         relief="flat"
@@ -2382,21 +2350,38 @@ def run_app():
                     input_widgets["maximum"].get()
                 )
 
+                minimum = int(
+                    input_widgets["minimum"].get()
+                )
+
             except ValueError:
 
                 raise ValueError(
-                    "تعداد داده‌ها و حد بالای بازه باید عدد صحیح باشند."
+                    "تعداد داده‌ها و حدود بازه باید عدد صحیح باشند."
                 )
 
             nums = vr(
                 count,
+                minimum,
                 maximum
             )
 
         else:
 
-            nums = vf(
+            columns = vf(
                 file_path["path"]
+            )
+
+            names = list(columns)
+
+            if len(names) > 1:
+                names = choose_columns(win, names)
+
+            if not names:
+                return None
+
+            nums = np.concatenate(
+                [columns[name] for name in names]
             )
 
         nums = np.asarray(
@@ -2435,6 +2420,9 @@ def run_app():
 
             data = get_data()
 
+            if data is None:
+                return
+
             show_results(
                 data,
                 input_page
@@ -2472,7 +2460,7 @@ def run_app():
     tk.Label(
         middle,
         text="داده‌های خود را وارد کنید و تحلیل آماری آن‌ها را مشاهده کنید.",
-        font=(FONT, 15, "bold"),
+        font=(FONT, 15),
         bg=BG,
         fg=MUTED
     ).pack()
@@ -2516,7 +2504,7 @@ def run_app():
     make_card(
         cards,
         "تولید داده تصادفی",
-        "تعداد و حد بالای داده‌ها را تعیین کنید.",
+        "تعداد و بازه داده‌ها را تعیین کنید.",
         "تولید داده",
         GREEN,
         lambda: open_input("random")
@@ -2572,7 +2560,7 @@ def run_app():
         tk.Label(
             hold,
             text="روش دریافت داده‌های موردنظر خود را انتخاب کنید.",
-            font=(FONT, 14, "bold"),
+            font=(FONT, 14),
             bg=BG,
             fg=MUTED
         ).pack(
@@ -2591,9 +2579,9 @@ def run_app():
         )
 
         for key, title in [
-            ("manual", "ورود دستی"),
             ("random", "تولید تصادفی"),
-            ("file", "از فایل")
+            ("file", "از فایل"),
+            ("manual", "ورود دستی")
         ]:
 
             active = mode.get() == key
@@ -2612,20 +2600,43 @@ def run_app():
                 padx=5
             )
 
+        bottom = tk.Frame(
+            hold,
+            bg=BG
+        )
+
+        bottom.pack(
+            side="bottom",
+            fill="x",
+            pady=(15, 0)
+        )
+
+        make_button(
+            bottom,
+            "بارگذاری و تحلیل داده‌ها",
+            VIOLET,
+            submit_data,
+            width=280,
+            height=55
+        ).pack(
+            side="right"
+        )
+
         area = tk.Frame(
             hold,
             bg=WHITE,
             highlightbackground=LINE,
             highlightthickness=1,
-            height=380
+            height=px(320)
         )
 
         area.pack(
-            fill="x",
-            expand=False
+            fill="both",
+            expand=True
         )
 
         area.pack_propagate(False)
+        round_corners(area, 18)
 
         selected = mode.get()
 
@@ -2646,7 +2657,7 @@ def run_app():
             tk.Label(
                 area,
                 text="هر عدد را با فاصله یا ویرگول از عدد بعدی جدا کنید.",
-                font=(FONT, 13, "bold"),
+                font=(FONT, 13),
                 bg=WHITE,
                 fg=MUTED
             ).pack(
@@ -2656,9 +2667,11 @@ def run_app():
 
             border = tk.Frame(
                 area,
-                bg=LINE,
-                padx=1,
-                pady=1
+                bg=WHITE,
+                highlightbackground=LINE,
+                highlightthickness=1,
+                padx=px(8),
+                pady=px(8)
             )
 
             border.pack(
@@ -2686,7 +2699,9 @@ def run_app():
                 expand=True
             )
 
+            round_corners(border)
             input_widgets["entry"] = entry
+            entry.after(100, entry.focus_set)
 
             def paste_text(event=None):
 
@@ -2694,10 +2709,10 @@ def run_app():
 
                     clipboard_text = entry.clipboard_get()
 
-                    entry.insert(
-                        "insert",
-                        clipboard_text
-                    )
+                    if entry.tag_ranges("sel"):
+                        entry.delete("sel.first", "sel.last")
+                    entry.insert("insert", clipboard_text)
+                    entry.after_idle(lambda: entry.event_generate("<KeyRelease>"))
 
                     entry.focus_set()
 
@@ -2898,7 +2913,7 @@ def run_app():
             tk.Label(
                 area,
                 textvariable=count_var,
-                font=(FONT, 13, "bold"),
+                font=(FONT, 13),
                 bg=WHITE,
                 fg=MUTED
             ).pack(
@@ -2935,7 +2950,7 @@ def run_app():
             tk.Label(
                 line,
                 text="تعداد داده‌ها:",
-                font=(FONT, 15, "bold"),
+                font=(FONT, 15),
                 bg=WHITE,
                 fg=TXT
             ).pack(
@@ -2945,11 +2960,15 @@ def run_app():
 
             count = tk.Entry(
                 line,
-                width=14,
+                width=9,
                 justify="center",
-                font=(FONT, 15, "bold"),
-                bd=1,
-                relief="solid"
+                font=(FONT, 15),
+                bg=WHITE,
+                fg=TXT,
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=LINE,
+                highlightcolor=LINE
             )
 
             count.pack(
@@ -2960,8 +2979,38 @@ def run_app():
 
             tk.Label(
                 line,
+                text="حد پایین بازه:",
+                font=(FONT, 15),
+                bg=WHITE,
+                fg=TXT
+            ).pack(
+                side="right",
+                padx=(20, 8)
+            )
+
+            minimum = tk.Entry(
+                line,
+                width=9,
+                justify="center",
+                font=(FONT, 15),
+                bg=WHITE,
+                fg=TXT,
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=LINE,
+                highlightcolor=LINE
+            )
+
+            minimum.pack(
+                side="right",
+                padx=8,
+                ipady=6
+            )
+
+            tk.Label(
+                line,
                 text="حد بالای بازه:",
-                font=(FONT, 15, "bold"),
+                font=(FONT, 15),
                 bg=WHITE,
                 fg=TXT
             ).pack(
@@ -2971,11 +3020,15 @@ def run_app():
 
             maximum = tk.Entry(
                 line,
-                width=14,
+                width=9,
                 justify="center",
-                font=(FONT, 15, "bold"),
-                bd=1,
-                relief="solid"
+                font=(FONT, 15),
+                bg=WHITE,
+                fg=TXT,
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=LINE,
+                highlightcolor=LINE
             )
 
             maximum.pack(
@@ -2984,13 +3037,23 @@ def run_app():
                 ipady=6
             )
 
+            count.insert(0, "50")
+            maximum.insert(0, "100")
+            minimum.insert(0, "0")
+            minimum.bind("<Return>", lambda e: submit_data())
+            count.bind("<Return>", lambda e: submit_data())
+            maximum.bind("<Return>", lambda e: submit_data())
+            round_corners(count, 10)
+            round_corners(maximum, 10)
+            round_corners(minimum, 10)
+            input_widgets["minimum"] = minimum
             input_widgets["count"] = count
             input_widgets["maximum"] = maximum
 
             tk.Label(
                 area,
-                text="اعداد به صورت تصادفی از صفر تا حد بالای انتخاب‌شده تولید می‌شوند.",
-                font=(FONT, 13, "bold"),
+                text="اعداد به صورت تصادفی بین حد پایین و حد بالای انتخاب‌شده تولید می‌شوند.",
+                font=(FONT, 13),
                 bg=WHITE,
                 fg=MUTED
             ).pack(
@@ -3016,7 +3079,7 @@ def run_app():
             tk.Label(
                 area,
                 text="فرمت‌های قابل پشتیبانی: CSV و Excel",
-                font=(FONT, 14, "bold"),
+                font=(FONT, 14),
                 bg=WHITE,
                 fg=MUTED
             ).pack(
@@ -3029,7 +3092,7 @@ def run_app():
                 text="هنوز فایلی انتخاب نشده است",
                 bg="#FAFBFF",
                 fg=MUTED,
-                font=(FONT, 15, "bold"),
+                font=(FONT, 15),
                 padx=14,
                 pady=16,
                 anchor="e",
@@ -3043,6 +3106,7 @@ def run_app():
                 pady=15
             )
 
+            round_corners(file_name, 12)
             input_widgets["file_name_label"] = file_name
 
             make_button(
@@ -3058,26 +3122,6 @@ def run_app():
                 pady=8
             )
 
-        bottom = tk.Frame(
-            hold,
-            bg=BG
-        )
-
-        bottom.pack(
-            fill="x",
-            pady=(15, 0)
-        )
-
-        make_button(
-            bottom,
-            "بارگذاری و تحلیل داده‌ها",
-            VIOLET,
-            submit_data,
-            width=280,
-            height=55
-        ).pack(
-            side="right"
-        )
 
     body = tk.Frame(
         output_page,
@@ -3142,7 +3186,7 @@ def run_app():
     right_menu = tk.Frame(
         content_area,
         bg=BG,
-        width=190
+        width=px(190)
     )
 
     right_menu.pack(
@@ -3219,9 +3263,12 @@ def run_app():
                 button.configure(
                     bg=WHITE,
                     fg=MUTED,
-                    activebackground=PALE,
+                    activebackground=WHITE,
                     activeforeground=TXT
                 )
+
+            color = VIOLET if i == index else WHITE
+            round_corners(button, 12, color, color)
 
         frames[index].tkraise()
 
@@ -3232,7 +3279,7 @@ def run_app():
         button = tk.Button(
             right_menu,
             text=title,
-            font=(FONT, 13, "bold"),
+            font=(FONT, 13),
             bg=WHITE,
             fg=MUTED,
             activebackground=PALE,
@@ -3280,6 +3327,19 @@ def run_app():
             )
 
         select_tab(0)
+
+    def on_enter(event=None):
+        if input_page.winfo_ismapped():
+            submit_data()
+
+    def on_escape(event=None):
+        if output_page.winfo_ismapped():
+            show_page(last["page"])
+        elif input_page.winfo_ismapped():
+            show_page(start_page)
+
+    win.bind("<Control-Return>", on_enter)
+    win.bind("<Escape>", on_escape)
 
     show_page(start_page)
 
