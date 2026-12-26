@@ -6,7 +6,6 @@ import matplotlib
 matplotlib.use("TkAgg")
 
 import matplotlib.pyplot as plt
-import seaborn as sns
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import tkinter.font as tkfont
@@ -16,6 +15,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 import tempfile
+from functools import lru_cache
 from datetime import datetime
 from xml.sax.saxutils import escape
 
@@ -108,8 +108,16 @@ CHARTS = [
     ("pie", "نمودار دایره‌ای"),
     ("hist", "هیستوگرام و منحنی نرمال"),
     ("box", "نمودار جعبه‌ای"),
+    ("stem", "نمودار شاخه و برگ"),
     ("kde", "منحنی چگالی"),
-    ("poly", "چندضلعی فراوانی")
+    ("poly", "چندضلعی فراوانی"),
+    ("spider", "نمودار راداری"),
+    ("matrix", "ماتریس پراکنش"),
+    ("scatter", "نمودار پراکنش گروهی"),
+    ("area", "نمودار مساحتی"),
+    ("line", "نمودار خطی"),
+    ("dot", "نمودار نقطه‌ای"),
+    ("bubble", "نمودار حبابی")
 ]
 
 
@@ -299,6 +307,8 @@ def vf(file_path):
             "فرمت فایل پشتیبانی نمی‌شود."
         )
 
+    table.columns = [str(column) for column in table.columns]
+
     numeric_columns = {}
 
     for column in table.columns:
@@ -314,87 +324,236 @@ def vf(file_path):
         if len(valid) > 0:
             numeric_columns[str(column)] = valid.to_numpy(dtype=float)
 
-    if not numeric_columns:
-        raise ValueError(
-            "در فایل انتخاب‌شده ستون عددی پیدا نشد."
-        )
-
-    return numeric_columns
+    return table, numeric_columns
 
 
-def choose_columns(parent, names):
+def choose_columns(parent, columns, names):
 
-    dialog = tk.Toplevel(parent, bg=BG, padx=px(20), pady=px(16))
-    dialog.title("انتخاب ستون")
+    dialog = tk.Toplevel(parent, bg=BG)
+    dialog.withdraw()
+    dialog.title("تنظیم دسته‌بندی")
     dialog.resizable(False, False)
     dialog.transient(parent)
 
-    tk.Label(
-        dialog,
-        text="ستون‌هایی که باید تحلیل شوند را انتخاب کنید:",
-        font=(FONT, 13, "bold"),
-        bg=BG,
-        fg=TXT
-    ).pack(anchor="e", pady=(0, 8))
+    style = ttk.Style(dialog)
+    style.configure(
+        "Group.TCombobox",
+        fieldbackground=WHITE,
+        background=PALE,
+        foreground=TXT,
+        bordercolor=LINE,
+        lightcolor=LINE,
+        darkcolor=LINE,
+        arrowcolor=TXT,
+        padding=px(6)
+    )
+    style.map(
+        "Group.TCombobox",
+        fieldbackground=[("readonly", WHITE)],
+        selectbackground=[("readonly", WHITE)],
+        selectforeground=[("readonly", TXT)]
+    )
+    dialog.option_add("*TCombobox*Listbox.font", (FONT, 12))
+    dialog.option_add("*TCombobox*Listbox.selectBackground", VIOLET)
 
-    frame = tk.Frame(dialog, bg=BG)
-    frame.pack(fill="both", expand=True)
+    body = tk.Frame(dialog, bg=BG, padx=px(22), pady=px(18))
+    body.pack(fill="both", expand=True)
+
+    tk.Label(
+        body, text="تنظیم دسته‌بندی", font=(FONT, 18, "bold"), bg=BG, fg=TXT
+    ).pack(anchor="e")
+
+    tk.Label(
+        body,
+        text="ستون‌های دسته و مقدار را مشخص کنید.",
+        font=(FONT, 12),
+        bg=BG,
+        fg=MUTED
+    ).pack(anchor="e", pady=(0, px(12)))
+
+    cards = tk.Frame(body, bg=BG)
+    cards.pack(fill="both", expand=True)
+
+    def card(title):
+        frame = tk.Frame(
+            cards,
+            bg=WHITE,
+            highlightbackground=LINE,
+            highlightthickness=1,
+            padx=px(16),
+            pady=px(14)
+        )
+        frame.pack(side="right", fill="both", expand=True, padx=px(6))
+        tk.Label(
+            frame, text=title, font=(FONT, 13, "bold"), bg=WHITE, fg=TXT
+        ).pack(anchor="e", pady=(0, px(8)))
+        return frame
+
+    group_card = card("دسته‌بندی‌ها")
+    value_card = card("ستون‌های مقدار")
+
+    stepper = tk.Frame(group_card, bg=WHITE)
+    stepper.pack(anchor="e")
+
+    tk.Label(
+        stepper, text="تعداد دسته‌بندی:", font=(FONT, 12), bg=WHITE, fg=MUTED
+    ).pack(side="right", padx=px(6))
+
+    maximum = min(4, len(columns))
+    state = {"count": 0}
+    boxes = []
+
+    number = tk.Label(
+        stepper, text="0", width=3, font=(FONT, 14, "bold"), bg=WHITE, fg=TXT
+    )
+
+    holder = tk.Frame(group_card, bg=WHITE)
+
+    def set_count(value):
+        value = max(0, min(maximum, value))
+
+        while len(boxes) < value:
+            row = tk.Frame(holder, bg=WHITE)
+            tk.Label(
+                row,
+                text=f"دسته {len(boxes) + 1}:",
+                font=(FONT, 12),
+                bg=WHITE,
+                fg=TXT
+            ).pack(side="right", padx=(px(8), 0))
+            box = ttk.Combobox(
+                row,
+                values=columns,
+                state="readonly",
+                justify="right",
+                style="Group.TCombobox",
+                font=(FONT, 12),
+                width=20
+            )
+            box.current(len(boxes))
+            box.pack(side="right")
+            boxes.append((row, box))
+
+        for index, (row, _) in enumerate(boxes):
+            if index < value:
+                row.pack(anchor="e", pady=px(4))
+            else:
+                row.pack_forget()
+
+        state["count"] = value
+        number.configure(text=str(value))
+
+    def step_button(text, change):
+        return make_button(
+            stepper,
+            text,
+            PALE,
+            lambda: set_count(state["count"] + change),
+            width=36,
+            height=36,
+            text_color=TXT
+        )
+
+    step_button("+", 1).pack(side="right")
+    number.pack(side="right")
+    step_button("−", -1).pack(side="right")
+    holder.pack(fill="x", pady=(px(8), 0))
 
     listbox = tk.Listbox(
-        frame,
+        value_card,
         selectmode="multiple",
-        height=min(len(names), 10),
-        font=(FONT, 13),
+        height=6,
+        width=24,
+        font=(FONT, 12),
         bg=WHITE,
         fg=TXT,
         selectbackground=VIOLET,
         selectforeground=WHITE,
         relief="flat",
+        highlightthickness=0,
         justify="right",
         activestyle="none",
         exportselection=False
     )
-
-    scrollbar = ttk.Scrollbar(frame, orient="vertical", command=listbox.yview)
+    scrollbar = ttk.Scrollbar(value_card, orient="vertical", command=listbox.yview)
     listbox.configure(yscrollcommand=scrollbar.set)
     scrollbar.pack(side="left", fill="y")
-    listbox.pack(side="left", fill="both", expand=True)
+    listbox.pack(side="right", fill="both", expand=True)
 
     for name in names:
         listbox.insert("end", name)
 
-    selected = []
+    result = []
 
     def confirm():
-        selected.extend(names[i] for i in listbox.curselection())
+        groups = list(dict.fromkeys(
+            box.get() for _, box in boxes[:state["count"]]
+        ))
 
-        if not selected:
+        if len(groups) != state["count"]:
             messagebox.showwarning(
-                "انتخاب ستون",
-                "حداقل یک ستون را انتخاب کنید.",
+                "تنظیم دسته‌بندی",
+                "هر دسته باید یک ستون متفاوت باشد.",
                 parent=dialog
             )
             return
 
+        selected = [
+            names[i] for i in listbox.curselection()
+            if names[i] not in groups
+        ]
+
+        if not selected and not groups:
+            messagebox.showwarning(
+                "تنظیم دسته‌بندی",
+                "حداقل یک دسته یا ستون مقدار مشخص کنید.",
+                parent=dialog
+            )
+            return
+
+        result.append((groups, selected))
         dialog.destroy()
 
+    buttons = tk.Frame(body, bg=BG)
+    buttons.pack(pady=(px(16), 0))
+
     make_button(
-        dialog,
-        "تأیید",
-        VIOLET,
-        confirm,
-        width=160,
-        height=44
-    ).pack(pady=(12, 0))
+        buttons, "تأیید", VIOLET, confirm, width=160, height=44
+    ).pack(side="right", padx=px(6))
+
+    make_button(
+        buttons,
+        "انصراف",
+        WHITE,
+        dialog.destroy,
+        width=120,
+        height=44,
+        text_color=MUTED,
+        border=LINE
+    ).pack(side="right", padx=px(6))
+
+    set_count(1)
+
+    for frame in (group_card, value_card):
+        round_corners(frame)
 
     dialog.bind("<Return>", lambda e: confirm())
     dialog.bind("<Escape>", lambda e: dialog.destroy())
+
+    dialog.update_idletasks()
+    width = dialog.winfo_reqwidth()
+    height = dialog.winfo_reqheight() + px(100)
+    x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - height) // 2
+    dialog.geometry(f"{width}x{height}+{max(x, 0)}+{max(y, 0)}")
+
+    dialog.deiconify()
     dialog.wait_visibility()
     dialog.grab_set()
-    listbox.focus_set()
+    dialog.focus_set()
     parent.wait_window(dialog)
 
-    return selected
+    return result[0] if result else None
 
 
 # محاسبه فراوانی مطلق، نسبی و تجمعی
@@ -698,6 +857,7 @@ def describe_shape(data):
     )
 
 
+@lru_cache(maxsize=256)
 def round_image(width, height, radius, color, line=None, outside=None):
     k = 4
     image = PILImage.new("RGBA", (width * k, height * k), outside or (0, 0, 0, 0))
@@ -910,7 +1070,137 @@ def mode_text(mode):
     )
 
 
+GROUPS = None
+NO_GROUP = "بدون دسته‌بندی"
+TABLE = None
+EXTRA_CHARTS = ("spider", "matrix", "scatter", "area", "line", "dot", "bubble")
+
+
+def chart_text(value):
+    major, minor = matplotlib.__version__.split(".")[:2]
+
+    if (int(major), int(minor)) >= (3, 11):
+        return str(value)
+
+    return rtl(value)
+
+
+def group_totals(table, categories, value_columns):
+    keys = [table[column].astype("string").str.strip() for column in categories]
+
+    if value_columns:
+        numbers = table[value_columns].apply(pd.to_numeric, errors="coerce")
+        amounts = numbers.sum(axis=1, min_count=1)
+    else:
+        amounts = pd.Series(1, index=table.index)
+
+    valid = amounts.notna()
+
+    for key in keys:
+        valid &= key.notna() & (key != "").fillna(False)
+
+    totals = amounts[valid].groupby([key[valid] for key in keys]).sum()
+
+    if len(keys) == 1:
+        totals = totals.sort_values(ascending=False)
+
+    values = totals.to_numpy(dtype=float)
+
+    if not np.all(np.isfinite(values)) or np.any(values < 0):
+        raise ValueError(
+            "جمع مقدار هر دسته باید عددی معتبر و نامنفی باشد."
+        )
+
+    names = [
+        " / ".join(map(str, name)) if isinstance(name, tuple) else str(name)
+        for name in totals.index
+    ]
+
+    return names, values
+
+
+# ساخت برچسب طبقه‌ها به‌طوری که هیچ عدد مرزی در دو طبقه نوشته نشود
+def class_labels(data, bounds, chart=False):
+    data = np.asarray(data, dtype=float)
+    bounds = np.asarray(bounds, dtype=float)
+
+    if data.min() == data.max():
+        return [fmt(data[0])]
+
+    # برای داده‌های صحیح: 0 تا 14 ، 15 تا 28 ، ...
+    if np.all(data == np.floor(data)):
+        starts = np.ceil(bounds[:-1])
+        ends = np.ceil(bounds[1:]) - 1
+        ends[-1] = np.floor(bounds[-1])
+
+        if np.all(starts <= ends):
+            sep = "–" if chart else " تا "
+            return [
+                fmt(a) if a == b else f"{fmt(a)}{sep}{fmt(b)}"
+                for a, b in zip(starts, ends)
+            ]
+
+    # برای داده‌های اعشاری: آن‌قدر رقم اعشار که گرد کردن، فراوانی‌ها را جابه‌جا نکند
+    counts = np.histogram(data, bounds)[0]
+
+    for digits in range(2, 13):
+        edges = np.round(bounds, digits)
+
+        if np.all(np.diff(edges) > 0) and np.array_equal(
+            np.histogram(data, edges)[0], counts
+        ):
+            break
+    else:
+        edges, digits = bounds, 12
+
+    text = [f"{e:.{digits}f}".rstrip("0").rstrip(".") for e in edges]
+    last = len(text) - 2
+    labels = []
+
+    for i, (a, b) in enumerate(zip(text[:-1], text[1:])):
+        if chart:
+            labels.append(f"[{a}, {b}{']' if i == last else ')'}")
+        else:
+            labels.append(f"{a} تا {b}" if i == last else f"{a} تا کمتر از {b}")
+
+    return labels
+
+
+def class_rows(data):
+    bounds, counts = make_classes(data)
+    labels = class_labels(data, bounds)
+    running = np.cumsum(counts)
+    n = len(data)
+
+    return [
+        (
+            labels[i],
+            int(counts[i]),
+            f"{counts[i] / n:.3f}",
+            int(running[i]),
+            f"{running[i] / n:.3f}"
+        )
+        for i in range(len(counts))
+    ]
+
+
 def frequency_rows(data):
+
+    if GROUPS is not None:
+        _, names, totals = GROUPS
+        total = totals.sum() or 1
+        running = np.cumsum(totals)
+
+        return [
+            (
+                name,
+                fmt(value),
+                f"{value / total:.3f}",
+                fmt(acc),
+                f"{acc / total:.3f}"
+            )
+            for name, value, acc in zip(names, totals, running)
+        ]
 
     values, fa, fr, fac, frc = tf(data)
 
@@ -970,12 +1260,309 @@ def make_categories(data):
     # وقتی تعداد مقدارهای متفاوت زیاد باشن به جای تک تک اونها بازه می‌سازیم
     bounds, counts = make_classes(data)
 
-    names = [
-        f"{fmt(bounds[i])}–{fmt(bounds[i + 1])}"
-        for i in range(len(counts))
-    ]
+    names = class_labels(data, bounds, chart=True)
 
     return names, counts
+
+
+def series_points(data):
+    if GROUPS is None:
+        return [str(i + 1) for i in range(len(data))], np.asarray(data), "Observation"
+
+    _, names, totals = GROUPS
+    order = np.argsort(-totals, kind="stable")[:15]
+
+    return [chart_text(names[i]) for i in order], totals[order], "Category"
+
+
+def point_groups(index):
+    if TABLE is not None and TABLE[1] is not None:
+        labels = TABLE[1].loc[index].astype("string").fillna("-")
+        common = labels.value_counts().index[:9]
+        return labels.where(labels.isin(common), "سایر")
+
+    return None
+
+
+def draw_matrix(ax, frame):
+    ax.axis("off")
+
+    if frame is None or frame.shape[1] < 2 or len(frame.dropna()) < 2:
+        ax.text(
+            0.5, 0.5, "Select at least 2 numeric columns from a file",
+            ha="center", va="center", transform=ax.transAxes
+        )
+        return
+
+    frame = frame.iloc[:, :4].dropna()
+    groups = point_groups(frame.index)
+    colors_list = BLUE
+
+    if groups is not None:
+        codes = pd.factorize(groups)[0]
+        colors_list = [PIE[c % len(PIE)] for c in codes]
+
+    size = frame.shape[1]
+    cell = 1 / size
+
+    for row in range(size):
+        for col in range(size):
+            small = ax.inset_axes([
+                col * cell + 0.03, 1 - (row + 1) * cell + 0.04,
+                cell - 0.05, cell - 0.07
+            ])
+
+            if row == col:
+                small.hist(frame.iloc[:, col], bins="auto", color="#A9C1F5")
+            else:
+                small.scatter(
+                    frame.iloc[:, col], frame.iloc[:, row],
+                    s=10, c=colors_list, alpha=0.75
+                )
+
+            small.tick_params(labelsize=6, colors=MUTED)
+
+            if row == size - 1:
+                small.set_xlabel(chart_text(frame.columns[col]), fontsize=8)
+
+            if col == 0:
+                small.set_ylabel(chart_text(frame.columns[row]), fontsize=8)
+
+
+def draw_spider(ax, data):
+    if GROUPS is not None and len(GROUPS[1]) >= 3:
+        labels, values, _ = series_points(data)
+        labels, values = labels[:8], values[:8]
+    else:
+        labels = [f"D{i}" for i in range(1, 10)]
+        values = np.percentile(data, np.arange(10, 100, 10))
+
+    values = np.asarray(values, dtype=float)
+    low = min(0, values.min())
+    span = (values.max() - low) or 1
+    radius = (values - low) / span
+    angles = np.pi / 2 - np.linspace(0, 2 * np.pi, len(values), endpoint=False)
+    cos, sin = np.cos(angles), np.sin(angles)
+
+    for level in (0.25, 0.5, 0.75, 1):
+        ax.plot(
+            np.append(cos, cos[0]) * level, np.append(sin, sin[0]) * level,
+            color=LINE, linewidth=0.8
+        )
+        ax.text(0.02, level, fmt(low + span * level), fontsize=7, color=MUTED)
+
+    for c, sn, label, value in zip(cos, sin, labels, values):
+        ax.plot([0, c], [0, sn], color=LINE, linewidth=0.8)
+        ax.text(
+            c * 1.2, sn * 1.2, f"{label}\n{fmt(value)}",
+            ha="center", va="center", fontsize=8, color=TXT
+        )
+
+    ax.fill(cos * radius, sin * radius, color=BLUE, alpha=0.25)
+    ax.plot(
+        np.append(cos * radius, cos[0] * radius[0]),
+        np.append(sin * radius, sin[0] * radius[0]),
+        color=BLUE, marker="o"
+    )
+    ax.set_xlim(-1.5, 1.5)
+    ax.set_ylim(-1.45, 1.45)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def draw_extra(ax, kind, data):
+    frame = TABLE[0] if TABLE is not None else None
+
+    if kind == "matrix":
+        draw_matrix(ax, frame)
+        return
+
+    if kind == "spider":
+        draw_spider(ax, data)
+        return
+
+    if kind in ("line", "area") and GROUPS is None and frame is not None and frame.shape[1] >= 2:
+        x = np.arange(1, len(frame) + 1)
+
+        for i, column in enumerate(frame.columns):
+            ax.plot(x, frame[column], color=PIE[i % len(PIE)], label=chart_text(column))
+
+            if kind == "area":
+                ax.fill_between(x, frame[column], color=PIE[i % len(PIE)], alpha=0.2)
+
+        ax.legend(fontsize=8)
+        ax.set_xlabel("Observation", fontsize=10)
+        ax.set_ylabel("Value", fontsize=10)
+
+    elif kind in ("line", "area"):
+        labels, values, x_name = series_points(data)
+        x = np.arange(len(values))
+        ax.plot(x, values, color=BLUE, linewidth=1.8,
+                marker="o" if len(values) <= 60 else None)
+
+        if kind == "area":
+            ax.fill_between(x, values, color=BLUE, alpha=0.25)
+
+        if GROUPS is not None:
+            ax.set_xticks(x)
+            ax.set_xticklabels(labels, rotation=35, ha="right")
+
+        ax.set_xlabel(x_name, fontsize=10)
+        ax.set_ylabel("Value", fontsize=10)
+
+    elif kind == "dot":
+        if GROUPS is not None:
+            labels, values, _ = series_points(data)
+            y = np.arange(len(values))
+            ax.hlines(y, 0, values, color=LINE)
+            ax.plot(values, y, "o", color=BLUE, markersize=8)
+            ax.set_yticks(y)
+            ax.set_yticklabels(labels)
+            ax.invert_yaxis()
+            ax.set_xlabel("Value", fontsize=10)
+        else:
+            values = np.sort(data)
+
+            if len(np.unique(values)) > 40:
+                edges = np.histogram_bin_edges(values, bins=40)
+                centers = (edges[:-1] + edges[1:]) / 2
+                values = centers[np.clip(np.digitize(values, edges) - 1, 0, 39)]
+
+            stack = pd.Series(values).groupby(values).cumcount() + 1
+            ax.scatter(values, stack, color=BLUE, s=18)
+            ax.set_xlabel("Values", fontsize=10)
+            ax.set_ylabel("Count", fontsize=10)
+
+    elif kind == "scatter":
+        if frame is not None and frame.shape[1] >= 2:
+            points = frame.iloc[:, :2].dropna()
+            x, y = points.iloc[:, 0], points.iloc[:, 1]
+            x_name, y_name = (chart_text(c) for c in points.columns)
+        else:
+            if frame is not None and frame.shape[1] == 1:
+                y = frame.iloc[:, 0].dropna()
+            else:
+                y = pd.Series(data)
+
+            x = pd.Series(np.arange(1, len(y) + 1), index=y.index)
+            x_name, y_name = "Observation", "Value"
+
+        groups = point_groups(y.index)
+
+        if groups is None:
+            edges = np.percentile(y, [25, 50, 75])
+            groups = pd.Series(
+                [f"Q{i + 1}" for i in np.searchsorted(edges, y)],
+                index=y.index
+            )
+
+        for i, name in enumerate(pd.unique(groups)):
+            mask = groups == name
+            ax.scatter(
+                x[mask], y[mask], s=24, color=PIE[i % len(PIE)],
+                label=chart_text(name)
+            )
+
+        ax.legend(fontsize=7, ncol=2)
+        ax.set_xlabel(x_name, fontsize=10)
+        ax.set_ylabel(y_name, fontsize=10)
+
+    elif kind == "bubble":
+        if frame is not None and frame.shape[1] >= 2:
+            points = frame.iloc[:, :3].dropna()
+            x, y = points.iloc[:, 0], points.iloc[:, 1]
+            weight = points.iloc[:, -1].abs()
+            x_name, y_name = (chart_text(c) for c in points.columns[:2])
+        else:
+            x, y = np.unique(data, return_counts=True)
+            weight = pd.Series(y)
+            x_name, y_name = "Value", "Frequency"
+
+        sizes = 30 + 500 * np.asarray(weight) / (np.max(weight) or 1)
+        ax.scatter(x, y, s=sizes, color=BLUE, alpha=0.45, edgecolor=TXT)
+        ax.margins(0.1)
+        ax.set_xlabel(x_name, fontsize=10)
+        ax.set_ylabel(y_name, fontsize=10)
+
+    ax.grid(alpha=0.16, linestyle="--", linewidth=0.7)
+    ax.tick_params(labelsize=9, colors=MUTED)
+
+    for spine in ax.spines.values():
+        spine.set_color(LINE)
+
+
+# رسم نمودار شاخه و برگ؛ برگ رقم آخر هر عدد و شاخه رقم‌های قبل از آن است
+def draw_stem(ax, data):
+    data = np.sort(data)
+    span = np.ptp(data) or abs(data[0]) or 1
+    power = int(np.floor(np.log10(span))) - 2
+
+    # برای داده‌های صحیح، واحد برگ کمتر از یک نمی‌شود
+    if np.all(data == np.round(data)):
+        power = max(power, 0)
+
+    while True:
+        unit = 10.0 ** power
+        # رقم‌های بعد از برگ حذف (بریده) می‌شوند، نه گرد
+        scaled = np.trunc(np.round(data / unit, 6)).astype(np.int64)
+        index = np.where(
+            data < 0,
+            -(np.abs(scaled) // 10) - 1,
+            np.abs(scaled) // 10
+        )
+
+        if index.max() - index.min() < 25:
+            break
+
+        power += 1
+
+    rows = []
+
+    for i in range(index.min(), index.max() + 1):
+        leaves = "".join(str(abs(v) % 10) for v in scaled[index == i])
+        stem = str(i) if i >= 0 else "-" + str(-i - 1)
+        rows.append((stem, leaves))
+
+    width = 40
+    wrap = sum(max(1, -(-len(leaves) // width)) for _, leaves in rows) <= 30
+    lines = []
+
+    for stem, leaves in rows:
+        if wrap:
+            parts = [leaves[j:j + width] for j in range(0, len(leaves), width)] or [""]
+        elif len(leaves) > width:
+            parts = [f"{leaves[:width - 8]} (+{len(leaves) - width + 8})"]
+        else:
+            parts = [leaves]
+
+        for n, part in enumerate(parts):
+            lines.append(f"{stem if n == 0 else '':>5} | {part:<{width}}")
+
+    example = scaled[-1]
+    sign = "-" if data[-1] < 0 else ""
+    key = (
+        f"Key: {sign}{abs(example) // 10}|{abs(example) % 10}"
+        f" = {sign}{abs(example) * unit:g}"
+    )
+    lines = [f"{'Stem':>5} | {'Leaf':<{width}}"] + lines + ["", key]
+
+    step = 1 / len(lines)
+    height = ax.figure.get_size_inches()[1] * 72 * 0.8
+    size = min(10, height * step * 0.8)
+
+    ax.axis("off")
+
+    for n, line in enumerate(lines):
+        ax.text(
+            0.05,
+            1 - (n + 0.5) * step,
+            line,
+            family="monospace",
+            fontsize=size,
+            color=TXT,
+            va="center",
+            transform=ax.transAxes
+        )
 
 
 def draw_charts(ax, kind, data, pie_radius=1.0):
@@ -984,6 +1571,46 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
         data,
         dtype=float
     )
+
+
+    if kind in EXTRA_CHARTS:
+        draw_extra(ax, kind, data)
+        return
+
+    if kind == "stem":
+        draw_stem(ax, data)
+        return
+
+    if GROUPS is not None and kind in ("bar", "pie"):
+        _, names, totals = GROUPS
+        order = np.argsort(-totals, kind="stable")
+        names = [names[i] for i in order]
+        totals = totals[order]
+        limit = 15 if kind == "bar" else 10
+        labels = [chart_text(name) for name in names[:limit]]
+        values = list(totals[:limit])
+
+        if len(names) > limit:
+            labels.append(chart_text("سایر"))
+            values.append(totals[limit:].sum())
+
+        if kind == "bar":
+            ax.bar(range(len(values)), values, color=BLUE, edgecolor=WHITE)
+            ax.set_xticks(range(len(values)))
+            ax.set_xticklabels(labels, rotation=35, ha="right")
+            ax.tick_params(labelsize=9, colors=MUTED)
+        else:
+            ax.pie(
+                values,
+                labels=labels,
+                colors=PIE[:len(values)],
+                autopct="%1.1f%%",
+                startangle=90,
+                radius=pie_radius,
+                textprops={"fontsize": 9}
+            )
+
+        return
 
     if kind == "bar":
 
@@ -1116,7 +1743,7 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
 
         ax.boxplot(
             data,
-            vert=False,
+            orientation="horizontal",
             patch_artist=True,
             showmeans=True,
             showfliers=True,
@@ -1238,6 +1865,8 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
         else:
 
             try:
+
+                import seaborn as sns
 
                 sns.kdeplot(
                     x=data,
@@ -1417,7 +2046,7 @@ def tab_basic(parent, payload):
         "فراوانی تجمعی",
         "فراوانی نسبی",
         "فراوانی مطلق",
-        "مقدار"
+        GROUPS[0] if GROUPS else "مقدار"
     )
 
     table = ttk.Treeview(
@@ -1437,7 +2066,7 @@ def tab_basic(parent, payload):
         table.column(
             i,
             anchor="center",
-            width=140
+            width=px(300) if GROUPS and i == "v" else px(140)
         )
 
     sb = ttk.Scrollbar(
@@ -1612,20 +2241,6 @@ def tab_shape(parent, payload):
         GREEN if abs(skew) < 0.5 else ORANGE
     )
 
-    # نمایش تحلیل کشیدگی فقط برای حالت نزدیک یا بیشتر از نرمال
-    # در حالت کشیدگی کمتر، این بخش در رابط کاربری نمایش داده نمی‌شود.
-    if excess >= -0.5:
-        heading(
-            hold,
-            "تحلیل کشیدگی"
-        )
-
-        note(
-            hold,
-            ku_text,
-            GREEN if abs(excess) <= 0.5 else ORANGE
-        )
-
     heading(
         hold,
         "نتیجه تحلیل"
@@ -1698,7 +2313,7 @@ def tab_plots(parent, payload):
             uniform="ch"
         )
 
-    for i in range(3):
+    for i in range((len(CHARTS) + 1) // 2):
 
         hold.rowconfigure(
             i,
@@ -1739,7 +2354,7 @@ def tab_plots(parent, payload):
         )
 
         fig = Figure(
-            figsize=(5, 2.3),
+            figsize=(5, 3.2),
             dpi=85,
             facecolor=WHITE
         )
@@ -1826,16 +2441,6 @@ def export_pdf(data, parent):
     if not output_path:
         return
 
-    base_path, extension = os.path.splitext(output_path)
-    candidate_path = output_path
-    counter = 1
-
-    while os.path.exists(candidate_path):
-        candidate_path = f"{base_path}{counter}{extension}"
-        counter += 1
-
-    output_path = candidate_path
-
     font_candidates = [
         r"C:\Windows\Fonts\tahoma.ttf",
         r"C:\Windows\Fonts\arial.ttf",
@@ -1863,7 +2468,6 @@ def export_pdf(data, parent):
 
         navy = colors.HexColor("#101A4F")
         blue = colors.HexColor("#1D5FD1")
-        violet = colors.HexColor("#4F46E5")
         pale = colors.HexColor("#E9ECFA")
         line = colors.HexColor("#DDE3F2")
         muted = colors.HexColor("#5B6485")
@@ -2034,17 +2638,18 @@ def export_pdf(data, parent):
         ))
 
         story.extend(section("۲. جدول توزیع فراوانی"))
-        frequency = frequency_rows(data)
+        grouped = len(data) > 30
+        frequency = class_rows(data) if grouped else frequency_rows(data)
         story.append(make_table(
             [
-                "مقدار",
+                "طبقه" if grouped else (GROUPS[0] if GROUPS else "مقدار"),
                 "فراوانی مطلق",
                 "فراوانی نسبی",
                 "فراوانی تجمعی",
                 "فراوانی نسبی تجمعی"
             ],
             frequency,
-            [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 4.0 * cm]
+            [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 5.2 * cm]
         ))
 
         story.extend(section("۳. شاخص‌های پراکندگی"))
@@ -2114,10 +2719,9 @@ def export_pdf(data, parent):
                 if index > 0 and index % 2 == 0:
                     story.append(PageBreak())
 
-                fig, ax = plt.subplots(figsize=(8.2, 3.6), dpi=150)
+                fig, ax = plt.subplots(figsize=(8.5, 5.15), dpi=150)
                 fig.patch.set_facecolor("white")
                 draw_charts(ax, kind, data, pie_radius=1.18 if kind == "pie" else 1.0)
-                ax.set_title(chart_title, fontsize=12, color="#101A4F", pad=12)
                 fig.tight_layout()
 
                 image_path = os.path.join(temp_dir, f"chart_{index}.png")
@@ -2132,13 +2736,12 @@ def export_pdf(data, parent):
                 story.append(para(chart_title, section_style))
                 chart_image = Image(
                     image_path,
-                    width=16.2 * cm,
-                    height=7.0 * cm,
+                    width=17 * cm,
+                    height=10.3 * cm,
                     kind="proportional"
                 )
                 chart_image.hAlign = "CENTER"
                 story.append(chart_image)
-                story.append(Spacer(1, 8))
 
             doc = SimpleDocTemplate(
                 output_path,
@@ -2327,6 +2930,12 @@ def run_app():
 
     def get_data():
 
+        global GROUPS, TABLE
+
+        groups = None
+
+        source = None
+
         selected = mode.get()
 
         if selected == "manual":
@@ -2368,21 +2977,39 @@ def run_app():
 
         else:
 
-            columns = vf(
+            table, numeric = vf(
                 file_path["path"]
             )
 
-            names = list(columns)
+            names = list(numeric)
+            choice = ([], names)
 
-            if len(names) > 1:
-                names = choose_columns(win, names)
+            if len(table.columns) > 1:
+                choice = choose_columns(win, list(table.columns), names)
 
-            if not names:
+            if choice is None:
                 return None
 
-            nums = np.concatenate(
-                [columns[name] for name in names]
+            categories, selected = choice if len(table.columns) > 1 else ([], names)
+
+            source = (
+                table[selected].apply(pd.to_numeric, errors="coerce"),
+                table[categories[0]] if categories else None
             )
+
+            if categories:
+                labels, nums = group_totals(table, categories, selected)
+                groups = (" / ".join(categories), labels, nums)
+
+            elif selected:
+                nums = np.concatenate(
+                    [numeric[name] for name in selected]
+                )
+
+            else:
+                raise ValueError(
+                    "در فایل انتخاب‌شده ستون عددی پیدا نشد."
+                )
 
         nums = np.asarray(
             nums,
@@ -2400,6 +3027,10 @@ def run_app():
             raise ValueError(
                 "حداقل دو داده عددی معتبر وارد کنید."
             )
+
+
+        GROUPS = groups
+        TABLE = source
 
         return nums
 
@@ -3239,13 +3870,14 @@ def run_app():
 
     tab_buttons = []
 
-    active_tab = {
-        "index": 0
-    }
+    built_tabs = set()
 
     def select_tab(index):
 
-        active_tab["index"] = index
+        if index not in built_tabs:
+            # برای هر تب یه تابع مخصوص هست که از طریق پیلود دیتا ها بهش میرسن
+            TABS[index][1](frames[index].inner, {"data": data_state["data"]})
+            built_tabs.add(index)
 
         for i, button in enumerate(tab_buttons):
 
@@ -3304,27 +3936,14 @@ def run_app():
     #ساختن دوبارخ تب ها با محتوا جدید
     def fill_tabs():
 
-        data = data_state["data"]
+        built_tabs.clear()
 
-        payload = {
-            "data": data
-        }
-
-        for fr, (title, build) in zip(
-            frames,
-            TABS
-        ):
+        for fr in frames:
 
             close_figures(fr.inner)
 
             for w in fr.inner.winfo_children():
                 w.destroy()
-
-            # برای هر تب یه تابع مخصوص هست که از طریق پیلود دیتا ها بهش میرسن
-            build(
-                fr.inner,
-                payload
-            )
 
         select_tab(0)
 
