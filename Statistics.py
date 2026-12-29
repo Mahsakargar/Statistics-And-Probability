@@ -18,7 +18,7 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 import tempfile
 from functools import lru_cache
-from datetime import datetime
+from datetime import date, datetime
 from xml.sax.saxutils import escape
 
 try:
@@ -87,7 +87,6 @@ SOURCE = ""
 
 
 def load_fonts():
-    # فونت وزیرمتن بدون نیاز به نصب، از پوشه fonts بارگذاری می‌شود
     for name in ("Vazirmatn-Regular.ttf", "Vazirmatn-Bold.ttf"):
         path = os.path.join(FONT_DIR, name)
         if not os.path.isfile(path):
@@ -138,6 +137,24 @@ CHARTS = [
     ("dot", "نمودار نقطه‌ای (Dot Plot)"),
     ("bubble", "نمودار حبابی (Bubble Chart)")
 ]
+
+CHART_GUIDANCE = {
+    "bar": "مناسب داده‌های کیفی و گسسته؛ برای مقایسه فراوانی دسته‌ها یا مقادیر مجزا.",
+    "pie": "مناسب داده‌های کیفی یا گسسته با تعداد دسته‌های کم؛ برای نمایش سهم هر دسته از کل.",
+    "hist": "مناسب داده‌های کمی پیوسته؛ برای نمایش شکل توزیع و فراوانی بازه‌ها.",
+    "box": "مناسب داده‌های کمی؛ برای نمایش میانه، چارک‌ها، پراکندگی و داده‌های پرت.",
+    "stem": "مناسب داده‌های کمی گسسته یا مجموعه‌های کوچک؛ برای نمایش مقادیر و فراوانی آن‌ها.",
+    "kde": "مناسب داده‌های کمی پیوسته؛ برای نمایش برآورد نرم چگالی توزیع.",
+    "poly": "مناسب داده‌های کمی، به‌ویژه داده‌های گروه‌بندی‌شده؛ برای نمایش روند فراوانی طبقات.",
+    "spider": "مناسب مقایسه چند شاخص کمی یا چند بُعد برای یک/چند گروه؛ نه داده خام کیفی.",
+    "matrix": "مناسب چند متغیر کمی؛ برای بررسی الگوها و روابط دوتایی بین متغیرها.",
+    "scatter": "مناسب دو متغیر کمی؛ برای بررسی رابطه و همبستگی بین آن‌ها.",
+    "area": "مناسب داده‌های کمی دارای ترتیب، معمولاً سری زمانی؛ برای نمایش تغییرات تجمعی.",
+    "line": "مناسب داده‌های کمی مرتب‌شده یا سری زمانی؛ برای نمایش روند تغییرات.",
+    "dot": "مناسب داده‌های کمی گسسته یا نمونه‌های کوچک؛ برای نمایش تک‌تک مشاهدات.",
+    "bubble": "مناسب سه متغیر کمی؛ دو متغیر با محورهای افقی/عمودی و متغیر سوم با اندازه حباب."
+}
+
 
 
 class ScrollableFrame(tk.Frame):
@@ -235,7 +252,6 @@ class ScrollableFrame(tk.Frame):
         return "break"
 
 
-# هر توزیع: برچسب دو پارامتر و مقدار پیش‌فرض آن‌ها
 DISTRIBUTIONS = {
     "یکنواخت گسسته": ("حد پایین:", "0", "حد بالا:", "100"),
     "یکنواخت پیوسته": ("حد پایین:", "0", "حد بالا:", "1"),
@@ -273,7 +289,15 @@ def vr(count, name, a, b=None):
     return rng.exponential(1 / a, count) if name == "نمایی" else rng.poisson(a, count)
 
 
-# تبدیل ورودی دستی کاربر به آرایه عددی
+DISCRETE_DISTRIBUTIONS = ("یکنواخت گسسته", "پواسون", "دوجمله‌ای")
+
+
+def detect_type(values):
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    return "گسسته" if np.all(values == np.round(values)) else "پیوسته"
+
+
 def vk(values_text):
 
     values_text = values_text.replace(",", " ").replace("،", " ").replace("−", "-")
@@ -303,7 +327,65 @@ def vk(values_text):
     return values
 
 
-# خواندن داده‌های عددی از فایل CSV یا Excel
+def vk_qualitative(values_text):
+    values = [
+        item.strip()
+        for item in re.split(r"[,،;؛\s]+", values_text)
+        if item.strip()
+    ]
+    def is_number(item):
+        try:
+            float(item.replace("−", "-"))
+            return True
+        except ValueError:
+            return False
+
+    words = [item for item in values if not is_number(item)]
+    if words and len(words) < len(values):
+        raise ValueError(
+            "عدد و متن با هم وارد شده‌اند. این موارد عدد نیستند: " + "، ".join(words[:5])
+        )
+    if values and not words:
+        raise ValueError("مقادیر NaN و Inf مجاز نیستند.")
+
+    values = [item.translate(str.maketrans("يك", "یک")) for item in values]
+
+    if not values:
+        raise ValueError("حداقل دو مقدار کیفی وارد کنید.")
+    if len(values) < 2:
+        raise ValueError(
+            "برای ورود داده‌های کیفی، حداقل دو مشاهده وارد کنید؛ "
+            "مقادیر را با فاصله، ویرگول یا خط جدید جدا کنید."
+        )
+    return values
+
+
+FILE_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٫٬", "01234567890123456789.,")
+ARABIC_LETTERS = str.maketrans("يك", "یک")
+
+
+def clean_cell(value):
+    if isinstance(value, (date, datetime)):
+        if pd.isna(value):
+            return None
+        text = value.isoformat(sep=" ") if isinstance(value, datetime) else value.isoformat()
+        return text.removesuffix(" 00:00:00")
+
+    if not isinstance(value, str):
+        return value
+
+    text = value.translate(FILE_DIGITS).replace("−", "-")
+    text = re.sub("[\u200e\u200f\u202a-\u202e\u2066-\u2069]", "", text).strip()
+
+    if re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", text):
+        text = text.replace(",", "")
+
+    if re.fullmatch(r"[+-]?(\d+(\.\d*)?|\.\d+)", text):
+        return float(text) if "." in text else int(text)
+
+    return value.translate(ARABIC_LETTERS).strip()
+
+
 def vf(file_path):
 
     if not file_path:
@@ -347,6 +429,13 @@ def vf(file_path):
 
     table.columns = [str(column) for column in table.columns]
 
+    for column in table.columns:
+        if not pd.api.types.is_numeric_dtype(table[column]):
+            table[column] = pd.Series(
+                [clean_cell(value) for value in table[column]],
+                index=table.index, dtype=object
+            )
+
     numeric_columns = {}
 
     for column in table.columns:
@@ -365,7 +454,32 @@ def vf(file_path):
     return table, numeric_columns
 
 
-def choose_columns(parent, columns, names):
+def is_row_number(name, column):
+    if str(name).strip().lower() in ("شماره", "ردیف", "#", "no", "id", "index", "row") or str(name).startswith("Unnamed"):
+        return True
+    values = pd.to_numeric(column, errors="coerce")
+    return bool(
+        len(values) > 2 and values.notna().all()
+        and values.iloc[0] in (0, 1) and (values.diff().iloc[1:] == 1).all()
+    )
+
+
+def default_columns(table, names):
+    categories = [
+        column for column in table.columns
+        if pd.to_numeric(table[column], errors="coerce").notna().mean() < 0.5
+        and table[column].notna().any()
+    ][:1]
+    values = [
+        name for name in names
+        if name not in categories and not is_row_number(name, table[name])
+    ]
+    return categories, values or [n for n in names if n not in categories]
+
+
+def choose_columns(parent, table, names):
+    columns = list(table.columns)
+    default_groups, default_values = default_columns(table, names)
 
     dialog = tk.Toplevel(parent, bg=BG)
     dialog.withdraw()
@@ -570,7 +684,14 @@ def choose_columns(parent, columns, names):
         border=LINE
     ).pack(side="right", padx=px(6))
 
-    set_count(1)
+    set_count(len(default_groups))
+
+    if default_groups:
+        boxes[0][1].current(columns.index(default_groups[0]))
+
+    for i, name in enumerate(names):
+        if name in default_values:
+            listbox.selection_set(i)
 
     for frame in (group_card, value_card):
         round_corners(frame)
@@ -594,7 +715,6 @@ def choose_columns(parent, columns, names):
     return result[0] if result else None
 
 
-# محاسبه فراوانی مطلق، نسبی و تجمعی
 def tf(data):
 
     values, fa = np.unique(
@@ -613,7 +733,6 @@ def tf(data):
     )
 
 
-# محاسبه شاخص‌های مرکزی
 def mk(data):
 
     data = np.asarray(
@@ -624,6 +743,22 @@ def mk(data):
     if len(data) == 0:
         raise ValueError(
             "مجموعه داده خالی است."
+        )
+
+    if use_classes(data):
+        classes = classes_of(data)
+        counts = classes["counts"]
+        n = counts.sum()
+        cut = int(n * 0.05)
+        kept = np.diff(np.clip(np.r_[0, np.cumsum(counts)], cut, n - cut))
+
+        return (
+            classes["lower"].min(),
+            classes["upper"].max(),
+            class_mean(classes),
+            class_quantile(classes, 0.5),
+            class_mode(classes),
+            class_mean(classes, kept)
         )
 
     min1 = np.min(data)
@@ -640,7 +775,7 @@ def mk(data):
     max_count = np.max(counts)
 
     # اگه بیشترین تعداد تکرار برابر یک باشه هیچ مقداری مد نیست
-    if max_count == 1:
+    if max_count == 1 or (len(values) > 1 and np.all(counts == max_count)):
         mode1 = "مد نداریم"
 
     else:
@@ -673,7 +808,6 @@ def mk(data):
     )
 
 
-# محاسبه شاخص‌های پراکندگی
 def vp(data):
 
     data = np.asarray(
@@ -686,40 +820,28 @@ def vp(data):
             "مجموعه داده خالی است."
         )
 
-    var1 = np.var(
-        data,
-        ddof=0
-    )
-
-    std1 = np.sqrt(var1)
-
-    if len(data) > 1:
-
-        var2 = np.var(
-            data,
-            ddof=1
-        )
-
-        std2 = np.sqrt(var2)
+    if use_classes(data):
+        classes = classes_of(data)
+        counts, mid = classes["counts"], classes["mid"]
+        n = counts.sum()
+        mean1 = class_mean(classes)
+        total = np.sum(counts * (mid - mean1) ** 2)
+        var1, var2 = total / n, total / (n - 1)
+        range1 = classes["upper"].max() - classes["lower"].min()
+        q1 = class_quantile(classes, 0.25)
+        q3 = class_quantile(classes, 0.75)
 
     else:
-        var2 = None
-        std2 = None
+        var1 = np.var(data, ddof=0)
+        var2 = np.var(data, ddof=1) if len(data) > 1 else None
+        range1 = np.max(data) - np.min(data)
+        q1, q3 = np.percentile(data, [25, 75], method="linear")
+        mean1 = np.mean(data)
 
-    range1 = np.max(data) - np.min(data)
-
-    # چارک اول و سوم برای محاسبه IQR استفاده میشون
-    q1, q3 = np.percentile(
-        data,
-        [25, 75],
-        method="linear"
-    )
-
+    std1 = np.sqrt(var1)
+    std2 = np.sqrt(var2) if var2 is not None else None
     iqr = q3 - q1
 
-    mean1 = np.mean(data)
-
-    # اگر میانگین صفر باشد، ضریب تغییرات قابل محاسبه نیست
     if mean1 != 0:
 
         cv1 = (
@@ -750,28 +872,20 @@ def vp(data):
     )
 
 
-# محاسبه چارک‌ها و دهک‌ها
 def mp(data):
 
-    sorted_data = np.sort(data)
-
-    q1, q2, q3 = np.percentile(
-        sorted_data,
-        [25, 50, 75],
-        method="linear"
-    )
-
     # دهک‌ها در نقاط 10، 20، ...، 90 درصد قرار دارن
-    deciles = np.percentile(
-        sorted_data,
-        np.arange(10, 100, 10),
-        method="linear"
-    )
+    points = np.r_[0.25, 0.5, 0.75, np.arange(1, 10) / 10]
 
-    return q1, q2, q3, deciles
+    if use_classes(data):
+        classes = classes_of(data)
+        values = np.array([class_quantile(classes, p) for p in points])
+    else:
+        values = np.percentile(data, points * 100, method="linear")
+
+    return values[0], values[1], values[2], values[3:]
 
 
-# محاسبه چولگی و کشیدگی توزیع
 def sh(data):
 
     data = np.asarray(
@@ -779,24 +893,26 @@ def sh(data):
         dtype=float
     )
 
-    mean1 = np.mean(data)
-    std1 = np.std(data)
+    if np.ptp(data) == 0:
+        return None
+
+    if use_classes(data):
+        classes = classes_of(data)
+        points, weights = classes["mid"], classes["counts"]
+    else:
+        points, weights = data, np.ones(len(data))
+
+    mean1 = np.average(points, weights=weights)
+    std1 = np.sqrt(np.average((points - mean1) ** 2, weights=weights))
 
     if std1 == 0:
         return None
 
     # اول داده‌ها رو استاندارد می‌کنیم تا محاسبه چولگی و کشیدگی راحت تر باشه
-    standardized = (
-        (data - mean1) / std1
-    )
+    standardized = (points - mean1) / std1
 
-    skewness = np.mean(
-        standardized ** 3
-    )
-
-    kurtosis = np.mean(
-        standardized ** 4
-    )
+    skewness = np.average(standardized ** 3, weights=weights)
+    kurtosis = np.average(standardized ** 4, weights=weights)
 
     excess = kurtosis - 3
 
@@ -807,7 +923,6 @@ def sh(data):
     )
 
 
-# تبدیل مقادیر چولگی و کشیدگی به توضیحات قابل نمایش
 def describe_shape(data):
 
     shape = sh(data)
@@ -817,7 +932,6 @@ def describe_shape(data):
 
     skew, kurt, excess = shape
 
-    # تعیین جهت چولگی
     if skew > 0:
         side = "راست (مثبت)"
     elif skew < 0:
@@ -825,7 +939,6 @@ def describe_shape(data):
     else:
         side = "بدون چولگی"
 
-    # تعیین شدت چولگی
     if abs(skew) < 0.5:
         strength = "ناچیز"
     elif abs(skew) < 1:
@@ -841,7 +954,6 @@ def describe_shape(data):
             f"شدت چولگی: {strength}"
         )
 
-    # تفسیر کشیدگی
     if excess > 0.5:
         ku_text = "کشیدگی بیشتر از توزیع نرمال است."
 
@@ -851,13 +963,11 @@ def describe_shape(data):
     else:
         ku_text = "کشیدگی نزدیک به توزیع نرمال است."
 
-    # بررسی تقریبی شباهت به توزیع نرمال
     normal = (
         abs(skew) < 0.5
         and abs(excess) < 1
     )
 
-    # نتیجه نهایی
     if normal:
         result = (
             "توزیع از نظر چولگی و کشیدگی "
@@ -977,6 +1087,35 @@ def make_button(parent, text, color, cmd, width=230, height=48,
     return cv
 
 
+def type_selector(parent, variable):
+    bg = parent.cget("bg")
+    box = tk.Frame(parent, bg=bg)
+    tk.Label(
+        box, text="نوع داده:", font=(FONT, 13, "bold"), bg=bg, fg=TXT
+    ).pack(side="right", padx=(0, px(10)))
+    holder = tk.Frame(box, bg=bg)
+    holder.pack(side="right")
+
+    def draw():
+        for w in holder.winfo_children():
+            w.destroy()
+        for title, value in (("تشخیص خودکار", ""), ("کیفی", "کیفی"), ("گسسته", "گسسته"), ("پیوسته", "پیوسته")):
+            active = variable.get() == value
+            make_button(
+                holder, title, VIOLET if active else WHITE,
+                lambda v=value: choose(v), width=130, height=40,
+                text_color=WHITE if active else MUTED,
+                border=None if active else LINE
+            ).pack(side="right", padx=px(4))
+
+    def choose(value):
+        variable.set(value)
+        box.after_idle(draw)
+
+    draw()
+    return box
+
+
 def make_card(parent, title, sub, btn_text, color, cmd):
     cv = tk.Canvas(parent, width=px(340), height=px(250), bg=BG,
                    highlightthickness=0)
@@ -1092,8 +1231,14 @@ def fmt(value):
     if not np.isfinite(value):
         return "قابل محاسبه نیست"
 
+    if abs(value) < 1e-12:
+        return "0"
+
     if value.is_integer():
         return str(int(value))
+
+    if abs(value) < 0.01:
+        return f"{value:.3g}"
 
     return f"{value:.2f}"
 
@@ -1109,22 +1254,68 @@ def mode_text(mode):
 
 
 GROUPS = None
+RAW = None
+CLASSES = None
+DATA_TYPE = ""
+DATA_KIND = "گسسته"
+CHOSEN_CHARTS = set()
 NO_GROUP = "بدون دسته‌بندی"
 TABLE = None
 EXTRA_CHARTS = ("spider", "matrix", "scatter", "area", "line", "dot", "bubble")
+
+
+DATASETS = []
+ACTIVE = 0
+
+
+def activate(index):
+    global ACTIVE, GROUPS, TABLE, SOURCE, DATA_TYPE, DATA_KIND, RAW, CLASSES
+    item = DATASETS[index]
+    ACTIVE = index
+    GROUPS = item["groups"]
+    TABLE = item["table"]
+    SOURCE = item["source"]
+    RAW = item.get("raw")
+    CLASSES = item.get("classes")
+    DATA_KIND = item["kind"]
+    DATA_TYPE = f"نوع داده: {DATA_KIND}"
+    return item["data"]
 
 
 def chart_text(value):
     major, minor = matplotlib.__version__.split(".")[:2]
 
     if (int(major), int(minor)) >= (3, 11):
-        return str(value)
+        text = re.sub(r"(?<!\w)-(?=\d)", "\u200e-", str(value))
+        return "\u200f" + text if re.search("[\u0600-\u06FF]", text) else text
 
     return rtl(value)
 
 
+def is_date_names(names):
+    return len(names) > 0 and all(
+        re.match(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}", str(name)) for name in names
+    )
+
+
+def date_key(name):
+    return [int(part) for part in re.findall(r"\d+", str(name))]
+
+
+def group_order(names, totals):
+    if is_date_names(names):
+        return np.array(sorted(range(len(names)), key=lambda i: date_key(names[i])), dtype=int)
+    return np.argsort(-np.asarray(totals), kind="stable")
+
+
+def thin_labels(labels):
+    step = max(1, -(-len(labels) // 20))
+    return [label if i % step == 0 else "" for i, label in enumerate(labels)]
+
+
 def group_totals(table, categories, value_columns):
-    keys = [table[column].astype("string").str.strip() for column in categories]
+    keys = [table[column].astype("string").str.strip().str.translate(ARABIC_LETTERS)
+            for column in categories]
 
     if value_columns:
         numbers = table[value_columns].apply(pd.to_numeric, errors="coerce")
@@ -1137,7 +1328,8 @@ def group_totals(table, categories, value_columns):
     for key in keys:
         valid &= key.notna() & (key != "").fillna(False)
 
-    totals = amounts[valid].groupby([key[valid] for key in keys]).sum()
+    grouped = amounts[valid].groupby([key[valid] for key in keys])
+    totals = grouped.sum()
 
     if len(keys) == 1:
         totals = totals.sort_values(ascending=False)
@@ -1146,7 +1338,7 @@ def group_totals(table, categories, value_columns):
 
     if not np.all(np.isfinite(values)):
         raise ValueError(
-            "جمع مقدار هر دسته باید عددی معتبر باشد."
+            "مقدار هر دسته باید عددی معتبر باشد."
         )
 
     names = [
@@ -1154,59 +1346,65 @@ def group_totals(table, categories, value_columns):
         for name in totals.index
     ]
 
+    if is_date_names(names):
+        order = group_order(names, values)
+        names = [names[i] for i in order]
+        values = values[order]
+
     return names, values
 
 
-# ساخت برچسب طبقه‌ها به‌طوری که هیچ عدد مرزی در دو طبقه نوشته نشود
-def class_labels(data, bounds, chart=False):
+def decimal_places(data):
     data = np.asarray(data, dtype=float)
-    bounds = np.asarray(bounds, dtype=float)
 
-    if data.min() == data.max():
-        return [fmt(data[0])]
+    for digits in range(7):
+        scaled = data * 10 ** digits
+        if np.all(np.abs(scaled - np.round(scaled)) < 1e-6):
+            return digits
 
-    # برای داده‌های صحیح: 0 تا 14 ، 15 تا 28 ، ...
-    if np.all(data == np.floor(data)):
-        starts = np.ceil(bounds[:-1])
-        ends = np.ceil(bounds[1:]) - 1
-        ends[-1] = np.floor(bounds[-1])
+    return 4
 
-        if np.all(starts <= ends):
-            sep = "–" if chart else " تا "
-            return [
-                fmt(a) if a == b else f"{fmt(a)}{sep}{fmt(b)}"
-                for a, b in zip(starts, ends)
-            ]
 
-    # برای داده‌های اعشاری: آن‌قدر رقم اعشار که گرد کردن، فراوانی‌ها را جابه‌جا نکند
-    counts = np.histogram(data, bounds)[0]
+def class_labels(data, bounds=None, chart=False):
+    classes = sturges(data)
+    digits = classes["digits"]
 
-    for digits in range(2, 13):
-        edges = np.round(bounds, digits)
+    def text(value):
+        return f"{value + 0.0:.{digits}f}"
 
-        if np.all(np.diff(edges) > 0) and np.array_equal(
-            np.histogram(data, edges)[0], counts
-        ):
-            break
-    else:
-        edges, digits = bounds, 12
+    labels = [
+        text(a) if a == b else f"{text(a)} تا {text(b)}"
+        for a, b in zip(classes["lower"], classes["upper"])
+    ]
 
-    text = [f"{e:.{digits}f}".rstrip("0").rstrip(".") for e in edges]
-    last = len(text) - 2
-    labels = []
+    return [chart_text(t) for t in labels] if chart else labels
 
-    for i, (a, b) in enumerate(zip(text[:-1], text[1:])):
-        if chart:
-            labels.append(f"[{a}, {b}{']' if i == last else ')'}")
-        else:
-            labels.append(f"{a} تا {b}" if i == last else f"{a} تا کمتر از {b}")
 
-    return labels
+GROUP_LIMIT = 30
+
+
+def stat_data(data):
+    return data if RAW is None or GROUPS is not None else RAW
+
+
+RAW_KINDS = ("hist", "box", "kde", "poly", "stem", "ecdf", "histmodes", "bubble")
+
+
+def is_grouped(data):
+    return GROUPS is None and use_classes(data)
+
+
+def hist_edges(data):
+    if len(data) > GROUP_LIMIT:
+        return np.asarray(make_classes(data)[0], dtype=float)
+    return np.histogram_bin_edges(data, bins="auto")
 
 
 def class_rows(data):
-    bounds, counts = make_classes(data)
-    labels = class_labels(data, bounds)
+    classes = classes_of(data)
+    counts = classes["counts"]
+    grouped_by_user = is_category_data(data)
+    labels = classes["names"] if grouped_by_user else class_labels(data)
     running = np.cumsum(counts)
     n = len(data)
 
@@ -1214,12 +1412,58 @@ def class_rows(data):
         (
             labels[i],
             int(counts[i]),
+            *((fmt(classes["lower"][i]), fmt(classes["upper"][i])) if grouped_by_user else ()),
+            fmt(classes["mid"][i]),
             f"{counts[i] / n:.3f}",
             int(running[i]),
             f"{running[i] / n:.3f}"
         )
         for i in range(len(counts))
     ]
+
+
+def class_table(data):
+    blank = ("—",) * (3 if is_category_data(data) else 1)
+    total = ("مجموع", len(data), *blank, "1.000", "—", "—")
+    return class_rows(data) + [total]
+
+
+CLASS_HEADERS = ("طبقه", "تعداد اعضا", "نقطه میانی", "فراوانی نسبی", "فراوانی تجمعی", "فراوانی نسبی تجمعی")
+
+
+def table_rows(data):
+    if is_grouped(data):
+        return class_table(data)
+
+    rows = frequency_rows(data)
+
+    if GROUPS is None:
+        total, share = len(data), "1.000"
+    else:
+        total = fmt(GROUPS[2].sum())
+        share = "—" if np.any(GROUPS[2] < 0) else "1.000"
+
+    return rows + [("مجموع", total, share, "—", "—")]
+
+
+def is_numeric_grouped():
+    return GROUPS is not None and RAW is not None and DATA_KIND != "کیفی"
+
+
+def table_headers(data):
+    if is_category_data(data):
+        return (CLASSES["title"], "تعداد اعضا", "کمترین", "بیشترین", *CLASS_HEADERS[2:])
+    if is_grouped(data):
+        return CLASS_HEADERS
+    first = GROUPS[0] if GROUPS else "مقدار"
+    if is_numeric_grouped():
+        return (first, "مجموع", "سهم از کل", "مجموع تجمعی", "سهم تجمعی")
+    return (first, "فراوانی مطلق", "فراوانی نسبی", "فراوانی تجمعی", "فراوانی نسبی تجمعی")
+
+
+def has_extra_classes(data):
+    # وقتی جدول اصلی بر اساس دسته‌های فایل است و تعداد دسته‌ها از ۳۰ بیشتر است
+    return GROUPS is not None and DATA_KIND != "کیفی" and use_classes(data)
 
 
 def frequency_rows(data):
@@ -1258,32 +1502,149 @@ def frequency_rows(data):
     return rows
 
 
-# تعیین تعداد طبقات و مرز هر طبقه برای گروه‌بندی داده‌ها
-def make_classes(data):
+def sturges(data):
+    """دسته‌بندی استرجز: مرز دسته‌ها، حد پایین و بالا، نقطه میانی و فراوانی"""
 
+    data = np.asarray(data, dtype=float)
     n = len(data)
+    lo, hi = data.min(), data.max()
+    digits = decimal_places(data)
+    unit = 10.0 ** -digits
+    k = int(np.ceil(1 + np.log2(n)))
+    steps = int(round((hi - lo) / unit)) + 1
+    gap = unit
 
-    lo = np.min(data)
-    hi = np.max(data)
+    if steps <= k:
+        # تعداد مقدارها کم است؛ هر مقدار یک دسته
+        lower = lo + unit * np.arange(steps)
+        width = unit
+    elif DATA_KIND == "گسسته":
+        width = np.ceil(steps / k) * unit
+        lower = lo + width * np.arange(int(np.ceil(steps * unit / width - 1e-9)))
+    else:
+        # داده پیوسته: حد بالای هر دسته همان حد پایین دسته بعد است
+        width = np.ceil((hi - lo) / k / unit - 1e-6) * unit
+        lower = lo + width * np.arange(int(np.ceil((hi - lo) / width - 1e-9)))
+        gap = 0
 
-    if lo == hi:
-        return [lo - 0.5, hi + 0.5], [n]
+    lower = np.round(lower, 10)
+    upper = np.round(lower + width - gap, 10)
+    # مرزهای واقعی برای درون‌یابی و رسم
+    bounds = np.round(np.append(lower, lower[-1] + width) - gap / 2, 10)
+    counts = np.histogram(data, bounds)[0]
 
-    # فرمول استرجس تعداد طبقات پیشنهادی را مشخص می‌کند
-    k = min(
-        15,
-        max(3, int(np.ceil(1 + np.log2(n))))
-    )
-
-    counts, bounds = np.histogram(
-        data,
-        bins=k
-    )
-
-    return bounds, counts
+    return {
+        "bounds": bounds,
+        "low": bounds[:-1],
+        "high": bounds[1:],
+        "lower": lower,
+        "upper": upper,
+        "mid": (lower + upper) / 2,
+        "counts": counts,
+        "digits": digits
+    }
 
 
-# انتخاب برچسب‌های مناسب برای نمودار دایره‌ای
+def make_classes(data):
+    classes = sturges(data)
+    return classes["bounds"], classes["counts"]
+
+
+def category_classes(values, keys, title):
+    """دسته‌بندی کاربر: کمترین و بیشترین عضو هر دسته، حد پایین و بالای آن است"""
+
+    table = values.groupby(keys).agg(["min", "max", "count"])
+    table["mid"] = (table["min"] + table["max"]) / 2
+    # فراوانی تجمعی به ترتیب نقطه میانی حساب می‌شود
+    table = table.sort_values(["mid", "min"], kind="stable")
+
+    return {
+        "title": title,
+        "names": [str(name) for name in table.index],
+        "lower": table["min"].to_numpy(dtype=float),
+        "upper": table["max"].to_numpy(dtype=float),
+        "low": table["min"].to_numpy(dtype=float),
+        "high": table["max"].to_numpy(dtype=float),
+        "mid": table["mid"].to_numpy(dtype=float),
+        "counts": table["count"].to_numpy(),
+        "data": values.to_numpy(dtype=float)
+    }
+
+
+def is_category_data(data):
+    return CLASSES is not None and np.array_equal(np.asarray(data, dtype=float), CLASSES["data"])
+
+
+def classes_of(data):
+    return CLASSES if is_category_data(data) else sturges(data)
+
+
+def use_classes(data):
+    return len(data) > GROUP_LIMIT or is_category_data(data)
+
+
+def class_quantile(classes, p):
+    """چارک و دهک با فراوانی تجمعی و درون‌یابی خطی
+
+    اگر بازه دسته‌ها روی هم نیفتد، همان فرمول L + (pn - F) / f * (U - L) است.
+    اگر روی هم بیفتد، فراوانی تجمعی همه دسته‌ها در هر نقطه جمع می‌شود
+    تا ترتیب چارک‌ها به هم نریزد.
+    """
+    low, high, counts = classes["low"], classes["high"], classes["counts"]
+
+    if low.min() == high.max():
+        return low[0]
+
+    width = high - low
+    xs, running = [], []
+
+    for x in np.unique(np.r_[low, high]):
+        share = np.clip((x - low) / np.where(width > 0, width, 1), 0, 1)
+
+        # دسته‌ای که همه اعضایش برابرند، در همان نقطه یک پرش دارد
+        for point in (x > low, x >= low):
+            xs.append(x)
+            running.append(np.sum(counts * np.where(width > 0, share, point)))
+
+    target = p * counts.sum() - 1e-9
+    j = int(np.searchsorted(running, target))
+
+    if j == 0:
+        return xs[0]
+
+    part = (p * counts.sum() - running[j - 1]) / (running[j] - running[j - 1])
+    return xs[j - 1] + min(part, 1) * (xs[j] - xs[j - 1])
+
+
+def class_mean(classes, counts=None):
+    counts = classes["counts"] if counts is None else counts
+    return np.sum(counts * classes["mid"]) / np.sum(counts)
+
+
+def class_mode(classes):
+    counts, low, high = classes["counts"], classes["low"], classes["high"]
+
+    if len(counts) == 1:
+        return classes["mid"]
+
+    top = counts.max()
+    filled = counts[counts > 0]
+
+    if len(filled) > 1 and np.all(filled == top):
+        return "مد نداریم"
+
+    padded = np.r_[0, counts, 0]
+    modes = []
+
+    for i in np.flatnonzero(counts == top):
+        d1 = top - padded[i]
+        d2 = top - padded[i + 2]
+        share = d1 / (d1 + d2) if d1 + d2 else 0.5
+        modes.append(low[i] + share * (high[i] - low[i]))
+
+    return np.unique(np.round(modes, 10))
+
+
 def make_categories(data):
 
     values, counts = np.unique(
@@ -1291,7 +1652,7 @@ def make_categories(data):
         return_counts=True
     )
 
-    if len(values) <= 10:
+    if not is_grouped(data) and len(values) <= 10:
         return [
             fmt(v) for v in values
         ], counts
@@ -1309,7 +1670,9 @@ def series_points(data):
         return [str(i + 1) for i in range(len(data))], np.asarray(data), "Observation"
 
     _, names, totals = GROUPS
-    order = np.argsort(-totals, kind="stable")[:15]
+    order = group_order(names, totals)
+    if not is_date_names(names):
+        order = order[:15]
 
     return [chart_text(names[i]) for i in order], totals[order], "Category"
 
@@ -1352,7 +1715,7 @@ def draw_matrix(ax, frame):
             ])
 
             if row == col:
-                small.hist(frame.iloc[:, col], bins="auto", color="#A9C1F5")
+                small.hist(frame.iloc[:, col], bins=hist_edges(frame.iloc[:, col].dropna()), color="#A9C1F5")
             else:
                 small.scatter(
                     frame.iloc[:, col], frame.iloc[:, row],
@@ -1374,7 +1737,7 @@ def draw_spider(ax, data):
         labels, values = labels[:8], values[:8]
     else:
         labels = [f"D{i}" for i in range(1, 10)]
-        values = np.percentile(data, np.arange(10, 100, 10))
+        values = mp(data)[3]
 
     values = np.asarray(values, dtype=float)
     low = min(0, values.min())
@@ -1444,7 +1807,7 @@ def draw_extra(ax, kind, data):
 
         if GROUPS is not None:
             ax.set_xticks(x)
-            ax.set_xticklabels(labels, rotation=35, ha="right")
+            ax.set_xticklabels(thin_labels(labels), rotation=35, ha="right")
 
         ax.set_xlabel(x_name, fontsize=10)
         ax.set_ylabel("Value", fontsize=10)
@@ -1489,7 +1852,7 @@ def draw_extra(ax, kind, data):
         groups = point_groups(y.index)
 
         if groups is None:
-            edges = np.percentile(y, [25, 50, 75])
+            edges = mp(y)[:3]
             groups = pd.Series(
                 [f"Q{i + 1}" for i in np.searchsorted(edges, y)],
                 index=y.index
@@ -1556,19 +1919,16 @@ def draw_extra(ax, kind, data):
         spine.set_color(LINE)
 
 
-# رسم نمودار شاخه و برگ؛ برگ رقم آخر هر عدد و شاخه رقم‌های قبل از آن است
 def draw_stem(ax, data):
     data = np.sort(data)
     span = np.ptp(data) or abs(data[0]) or 1
     power = int(np.floor(np.log10(span))) - 2
 
-    # برای داده‌های صحیح، واحد برگ کمتر از یک نمی‌شود
     if np.all(data == np.round(data)):
         power = max(power, 0)
 
     while True:
         unit = 10.0 ** power
-        # رقم‌های بعد از برگ حذف (بریده) می‌شوند، نه گرد
         scaled = np.trunc(np.round(data / unit, 6)).astype(np.int64)
         index = np.where(
             data < 0,
@@ -1642,6 +2002,62 @@ def draw_stem(ax, data):
             text.leaf_values = leaf_values[n]
 
 
+def draw_pie_legend(ax, labels, values, pie_radius=1.0):
+    values = np.asarray(values, dtype=float)
+    labels = [str(label) for label in labels]
+
+    valid = np.isfinite(values) & (values > 0)
+    values = values[valid]
+    labels = [label for label, keep in zip(labels, valid) if keep]
+
+    if len(values) == 0 or values.sum() <= 0:
+        message_axes(ax, "برای رسم نمودار دایره‌ای مقدار مثبت وجود ندارد")
+        return
+
+    palette = [PIE[i % len(PIE)] for i in range(len(values))]
+    legend_font = 8 if len(values) <= 8 else 7 if len(values) <= 12 else 6
+
+    wedges, _, percentage_texts = ax.pie(
+        values,
+        labels=None,
+        colors=palette,
+        autopct=lambda percent: f"{percent:.1f}%" if percent >= 4 else "",
+        startangle=90,
+        radius=0.82 * pie_radius,
+        center=(-0.65, 0),
+        pctdistance=0.68,
+        textprops={
+            "fontsize": legend_font + 1,
+            "color": TXT,
+            "weight": "bold"
+        }
+    )
+
+    for wedge, label in zip(wedges, labels):
+        wedge.set_label(chart_text(label))
+
+    ax.set_xlim(-1.65, 1.80)
+    ax.set_ylim(-1.10, 1.10)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+
+    ax.legend(
+        wedges,
+        [chart_text(label) for label in labels],
+        title=chart_text("طبقه / دسته"),
+        loc="center left",
+        bbox_to_anchor=(0.69, 0.50),
+        bbox_transform=ax.transAxes,
+        fontsize=legend_font,
+        title_fontsize=legend_font,
+        frameon=False,
+        labelspacing=0.42,
+        handlelength=1.05,
+        handletextpad=0.55,
+        borderaxespad=0.0
+    )
+
+
 def draw_charts(ax, kind, data, pie_radius=1.0):
 
     data = np.asarray(
@@ -1649,6 +2065,13 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
         dtype=float
     )
 
+    if kind in RAW_KINDS:
+        data = stat_data(data)
+
+    if not fits_data(kind):
+        message_axes(ax, "این نمودار برای این داده کیفی تعریف نمی‌شود")
+        ax.tip = lambda event: None
+        return
 
     if kind in NEW_KINDS:
         draw_new(ax, kind, data)
@@ -1664,47 +2087,77 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
 
     if GROUPS is not None and kind in ("bar", "pie"):
         _, names, totals = GROUPS
-        order = np.argsort(-totals, kind="stable")
+        dated = kind == "bar" and is_date_names(names)
+        order = group_order(names, totals) if dated else np.argsort(-totals, kind="stable")
         names = [names[i] for i in order]
-        totals = totals[order]
-        limit = 15 if kind == "bar" else 10
+        all_totals, totals = totals, totals[order]
+        limit = len(names) if dated else (15 if kind == "bar" else 10)
         labels = [chart_text(name) for name in names[:limit]]
         values = list(totals[:limit])
 
         if len(names) > limit:
             labels.append(chart_text("سایر"))
-            values.append(totals[limit:].sum())
+            values.append(all_totals[order[limit:]].sum())
 
         if kind == "bar":
             ax.bar(range(len(values)), values, color=BLUE, edgecolor=WHITE)
             ax.set_xticks(range(len(values)))
-            ax.set_xticklabels(labels, rotation=35, ha="right")
+            ax.set_xticklabels(thin_labels(labels), rotation=35, ha="right")
             ax.tick_params(labelsize=9, colors=MUTED)
         elif min(values) < 0 or sum(values) == 0:
             ax.text(0.5, 0.5, chart_text("نمودار دایره‌ای برای مقادیر منفی تعریف نمی‌شود"),
                     ha="center", transform=ax.transAxes)
             ax.axis("off")
         else:
-            ax.pie(
-                values,
-                labels=labels,
-                colors=PIE[:len(values)],
-                autopct="%1.1f%%",
-                startangle=90,
-                radius=pie_radius,
-                textprops={"fontsize": 9}
-            )
+            names_shown = [str(name) for name in names[:limit]]
+            if len(names) > limit:
+                names_shown.append("سایر")
+            draw_pie_legend(ax, names_shown, values, pie_radius)
 
         return
 
-    if kind == "bar":
+    if kind in ("bar", "pie") and is_category_data(data):
+
+        names, counts = CLASSES["names"], CLASSES["counts"]
+
+        if kind == "pie":
+            draw_pie_legend(ax, names, counts, pie_radius)
+            return
+
+        ax.bar(range(len(counts)), counts, color=BLUE, edgecolor=WHITE)
+        ax.set_xticks(range(len(counts)))
+        ax.set_xticklabels(
+            thin_labels([chart_text(n) for n in names]), rotation=35, ha="right"
+        )
+        ax.set_ylabel("Frequency", fontsize=10)
+
+    elif kind == "bar":
 
         vals, counts = np.unique(
             data,
             return_counts=True
         )
 
-        if len(vals) > 18:
+        if is_grouped(data):
+
+            bounds, counts = make_classes(data)
+            bounds = np.asarray(bounds, dtype=float)
+            centers = (bounds[:-1] + bounds[1:]) / 2
+
+            ax.bar(
+                centers,
+                counts,
+                width=np.diff(bounds),
+                color=BLUE,
+                edgecolor=WHITE
+            )
+            ax.set_xticks(centers)
+            ax.set_xticklabels(
+                class_labels(data, bounds, chart=True),
+                rotation=45, ha="right"
+            )
+
+        elif len(vals) > 18:
 
             counts, edges = np.histogram(
                 data,
@@ -1740,32 +2193,31 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
     elif kind == "pie":
 
         labels, counts = make_categories(data)
+        if is_grouped(data) or len(np.unique(data)) > 10:
+            bounds, counts = make_classes(data)
+            labels = class_labels(data, bounds)
 
-        mask = counts > 0
-
-        ax.pie(
-            counts[mask],
-            labels=np.array(labels)[mask],
-            colors=PIE[:len(counts[mask])],
-            autopct="%1.1f%%",
-            startangle=90,
-            radius=pie_radius,
-            textprops={"fontsize": 9}
-        )
+        draw_pie_legend(ax, labels, counts, pie_radius)
 
     elif kind == "hist":
 
         counts, edges, _ = ax.hist(
             data,
-            bins="auto",
+            bins=hist_edges(data),
             color="#A9C1F5",
             edgecolor=WHITE,
             alpha=0.9
         )
 
-        mean = np.mean(data)
-        median = np.median(data)
-        std = np.std(data)
+        if len(data) > GROUP_LIMIT:
+            ax.set_xticks((edges[:-1] + edges[1:]) / 2)
+            ax.set_xticklabels(
+                class_labels(data, edges, chart=True),
+                rotation=45, ha="right"
+            )
+
+        mean, median = mk(data)[2:4]
+        std = vp(data)[2]
 
         ax.axvline(
             mean,
@@ -1826,13 +2278,21 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
         from matplotlib.lines import Line2D
         from matplotlib.patches import Patch
 
-        ax.boxplot(
-            data,
+        q1, median, q3 = mp(data)[:3]
+        reach = 1.5 * (q3 - q1)
+        inside = data[(data >= q1 - reach) & (data <= q3 + reach)]
+
+        ax.bxp(
+            [{
+                "q1": q1, "med": median, "q3": q3, "mean": mk(data)[2],
+                "whislo": min(inside.min(), q1) if len(inside) else q1,
+                "whishi": max(inside.max(), q3) if len(inside) else q3,
+                "fliers": data[(data < q1 - reach) | (data > q3 + reach)]
+            }],
             orientation="horizontal",
             patch_artist=True,
             showmeans=True,
             showfliers=True,
-            whis=1.5,
             boxprops={
                 "facecolor": "#C7D6F8",
                 "edgecolor": "#64748B"
@@ -1962,14 +2422,14 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
                 )
 
                 ax.axvline(
-                    np.mean(data),
+                    mk(data)[2],
                     color=RED,
                     linestyle="--",
                     label="Mean"
                 )
 
                 ax.axvline(
-                    np.median(data),
+                    mk(data)[3],
                     color=GREEN,
                     linestyle="-.",
                     label="Median"
@@ -1992,7 +2452,7 @@ def draw_charts(ax, kind, data, pie_radius=1.0):
 
         counts, edges = np.histogram(
             data,
-            bins="auto"
+            bins=hist_edges(data)
         )
 
         # مرکز هر طبقه رو برای رسم چندضلعی فراوانی به دست میاریم
@@ -2065,47 +2525,50 @@ def tab_basic(parent, payload):
     data = payload["data"]
     if SOURCE:
         note(parent, SOURCE)
+    note(parent, DATA_TYPE)
 
     hold = new_holder(parent)
 
-    min1, max1, mean1, median1, mode1, trim = mk(data)
+    if DATA_KIND == "کیفی":
+        labels, counts = GROUPS[1], GROUPS[2]
+        max_count = np.max(counts)
+        modes = [labels[i] for i, n in enumerate(counts) if n == max_count]
+        heading(hold, "خلاصه داده‌های کیفی")
+        box_grid(hold, [
+            ("تعداد مشاهدات", str(int(np.sum(counts)))),
+            ("تعداد دسته‌ها", str(len(labels))),
+            ("مد", "، ".join(modes))
+        ], 3).pack(fill="x")
+        note(hold, "برای داده‌های کیفی، میانگین، میانه و شاخص‌های پراکندگی عددی تعریف نمی‌شوند؛ تحلیل بر اساس فراوانی دسته‌ها انجام می‌شود.")
+    else:
+        raw = stat_data(data)
+        min1, max1, mean1, median1, mode1, trim = mk(raw)
+        heading(hold, "کمترین و بیشترین مقدار")
+        box_grid(hold, [
+            ("تعداد داده‌ها" if GROUPS is None else "تعداد دسته‌ها", str(len(raw))),
+            ("حد پایین گروه اول" if use_classes(raw) and CLASSES is None else "کمترین مقدار", fmt(min1)),
+            ("حد بالای گروه آخر" if use_classes(raw) and CLASSES is None else "بیشترین مقدار", fmt(max1))
+        ], 3).pack(fill="x")
+        heading(hold, "شاخص‌های مرکزی روی مجموع هر دسته" if is_numeric_grouped() else "شاخص‌های مرکزی")
+        box_grid(hold, [
+            ("میانگین", fmt(mean1)), ("میانه", fmt(median1)),
+            ("مد", mode_text(mode1)), ("میانگین تعدیل‌شده ۵٪", fmt(trim))
+        ], 4).pack(fill="x")
 
-    heading(
+    show_table(
         hold,
-        "کمترین و بیشترین مقدار"
+        "جدول مقدار دسته‌ها" if is_numeric_grouped() else "جدول فراوانی",
+        table_headers(data),
+        table_rows(data)
     )
 
-    box_grid(
-        hold,
-        [
-            ("تعداد داده‌ها", str(len(data))),
-            ("کمترین مقدار", fmt(min1)),
-            ("بیشترین مقدار", fmt(max1))
-        ],
-        3
-    ).pack(fill="x")
+    if has_extra_classes(data):
+        show_table(hold, "جدول دسته‌بندی استرجز", CLASS_HEADERS, class_table(data))
 
-    heading(
-        hold,
-        "شاخص‌های مرکزی"
-    )
 
-    box_grid(
-        hold,
-        [
-            ("میانگین", fmt(mean1)),
-            ("میانه", fmt(median1)),
-            ("مد", mode_text(mode1)),
-            ("میانگین تعدیل‌شده ۵٪", fmt(trim))
-        ],
-        4
-    ).pack(fill="x")
+def show_table(hold, title, headers, rows):
 
-    heading(
-        hold,
-        "جدول فراوانی"
-    )
-
+    heading(hold, title)
     border = tk.Frame(
         hold,
         bg=WHITE,
@@ -2120,21 +2583,8 @@ def tab_basic(parent, payload):
         expand=True
     )
 
-    ids = (
-        "rcf",
-        "cf",
-        "rf",
-        "f",
-        "v"
-    )
-
-    names = (
-        "فراوانی نسبی تجمعی",
-        "فراوانی تجمعی",
-        "فراوانی نسبی",
-        "فراوانی مطلق",
-        GROUPS[0] if GROUPS else "مقدار"
-    )
+    names = tuple(reversed(headers))
+    ids = ("rcf", "cf", "rf", "mid", "max", "min", "f", "v")[-len(names):]
 
     table = ttk.Treeview(
         border,
@@ -2153,7 +2603,7 @@ def tab_basic(parent, payload):
         table.column(
             i,
             anchor="center",
-            width=px(300) if GROUPS and i == "v" else px(140)
+            width=px(300) if GROUPS and i == "v" else px(105 if len(names) > 6 else 140)
         )
 
     sb = ttk.Scrollbar(
@@ -2179,20 +2629,22 @@ def tab_basic(parent, payload):
 
     round_corners(border)
 
-    for row in frequency_rows(data):
+    for row in rows:
 
         table.insert(
             "",
             "end",
-            values=tuple(reversed(row))
+            values=(*reversed(row[1:]), f"\u200f{row[0]}\u200f")
         )
-
 
 def tab_spread_position(parent, payload):
 
-    data = payload["data"]
+    data = stat_data(payload["data"])
 
     hold = new_holder(parent)
+    if DATA_KIND == "کیفی":
+        note(hold, "شاخص‌های پراکندگی و موقعیت عددی برای داده‌های کیفی قابل محاسبه نیستند. از جدول فراوانی و نمودار میله‌ای یا دایره‌ای استفاده کنید.")
+        return
 
     (
         var1,
@@ -2273,9 +2725,12 @@ def tab_spread_position(parent, payload):
 
 def tab_shape(parent, payload):
 
-    data = payload["data"]
+    data = stat_data(payload["data"])
 
     hold = new_holder(parent)
+    if DATA_KIND == "کیفی":
+        note(hold, "شاخص‌های چولگی و کشیدگی برای داده‌های کیفی تعریف نمی‌شوند.")
+        return
 
     shape = describe_shape(data)
 
@@ -2288,7 +2743,7 @@ def tab_shape(parent, payload):
 
         note(
             hold,
-            "همه داده‌ها برابرند؛ چولگی و کشیدگی قابل محاسبه نیست."
+            "همه داده‌ها یا نقطه‌های میانی دسته‌ها برابرند؛ چولگی و کشیدگی قابل محاسبه نیست."
         )
 
         return
@@ -2385,8 +2840,9 @@ def tab_shape(parent, payload):
 
 
 def hover_text(ax, event, kind, data):
-    """متن راهنمای عنصری که زیر نشانگر موس است"""
     data = np.asarray(data, dtype=float)
+    if kind in RAW_KINDS:
+        data = stat_data(data)
 
     tip = getattr(ax, "tip", None)
     if tip is not None:
@@ -2399,16 +2855,17 @@ def hover_text(ax, event, kind, data):
             hit, info = line.contains(event)
             if hit and line.get_marker() == "o":
                 return f"Outlier: {fmt(line.get_xdata()[info['ind'][0]])}"
-        q1, median, q3 = np.percentile(data, [25, 50, 75])
-        return (f"Min: {fmt(data.min())}\nQ1: {fmt(q1)}\nMedian: {fmt(median)}\n"
-                f"Q3: {fmt(q3)}\nMax: {fmt(data.max())}\nMean: {fmt(data.mean())}")
+        low, high, mean = mk(data)[:3]
+        q1, median, q3 = mp(data)[:3]
+        return (f"Min: {fmt(low)}\nQ1: {fmt(q1)}\nMedian: {fmt(median)}\n"
+                f"Q3: {fmt(q3)}\nMax: {fmt(high)}\nMean: {fmt(mean)}")
 
     if kind == "spider":
         if GROUPS is not None and len(GROUPS[1]) >= 3:
             labels, values, _ = series_points(data)
         else:
             labels = [f"D{i}" for i in range(1, 10)]
-            values = np.percentile(data, np.arange(10, 100, 10))
+            values = mp(data)[3]
         if not ax.lines:
             return None
         points = ax.transData.transform(ax.lines[-1].get_xydata()[:-1])
@@ -2424,7 +2881,6 @@ def hover_text(ax, event, kind, data):
             if 0 <= column < len(values):
                 return f"Value: {fmt(values[column])}"
 
-    # مقدارهای محور دسته‌ای با نام دسته نمایش داده می‌شوند
     def name(axis, value):
         for position, label in zip(axis.get_ticklocs(), axis.get_ticklabels()):
             if abs(position - value) < 1e-6 and label.get_text():
@@ -2461,6 +2917,8 @@ def hover_text(ax, event, kind, data):
             left, width = patch.get_x(), patch.get_width()
             middle = left + width / 2
             height = patch.get_height()
+            if kind in ("bar", "hist") and is_grouped(data):
+                return f"{name(ax.xaxis, middle)}\nFrequency: {fmt(height)}"
             if kind == "bar" and (GROUPS is not None or len(np.unique(data)) <= 18):
                 return f"{name(ax.xaxis, middle)}\n{fmt(height)}"
             return f"{left:.4g} – {left + width:.4g}\nFrequency: {fmt(height)}"
@@ -2499,7 +2957,6 @@ def add_hover(fig, canvas, kind, data):
         if not text:
             hide()
             return
-        # نزدیک لبه‌ها، کادر به سمت داخل نمودار باز می‌شود
         right = event.x > fig.bbox.width / 2
         top = event.y > fig.bbox.height / 2
         tip.set_ha("right" if right else "left")
@@ -2513,9 +2970,70 @@ def add_hover(fig, canvas, kind, data):
     canvas.mpl_connect("figure_leave_event", hide)
 
 
+CHART_GUIDANCE.update({
+    "regression": "برای رابطه دو متغیر کمی و روند آن‌ها.",
+    "corr": "برای همبستگی چند متغیر کمی.",
+    "moving": "برای هموار کردن روند داده‌های ترتیبی یا زمانی.",
+    "ecdf": "برای نسبت تجمعی داده‌های کمی.",
+    "histmodes": "برای مقایسه درصد، چگالی و درصد تجمعی داده پیوسته.",
+    "agg": "برای مقایسه تعداد، جمع و میانگین دسته‌ها.",
+    "density2d": "برای تراکم مشترک دو متغیر کمی.",
+})
+
+CHART_SUITS = {
+    **dict.fromkeys(("bar", "pie"), "کیفی و گسسته"),
+    **dict.fromkeys(("hist", "kde", "histmodes"), "پیوسته"),
+    **dict.fromkeys(("box", "poly", "ecdf"), "کمّی"),
+    **dict.fromkeys(("dot", "stem"), "گسسته / نمونه کوچک"),
+    **dict.fromkeys(("line", "area", "moving"), "داده ترتیبی یا زمانی"),
+    **dict.fromkeys(("matrix", "corr"), "چند متغیر کمی"),
+    **dict.fromkeys(("scatter", "regression", "density2d"), "دو متغیر کمی"),
+    "bubble": "سه متغیر کمی",
+    "spider": "چند شاخص یا دسته",
+    "agg": "دسته‌بندی",
+}
+
+
+def fits_data(kind):
+    if DATA_KIND != "کیفی":
+        return True
+    if kind == "spider":
+        return len(GROUPS[1]) >= 3
+    return kind in ("bar", "pie", "dot", "line", "area")
+
+
+def default_chart():
+    return "hist" if DATA_KIND == "پیوسته" else "bar"
+
+
+def report_charts():
+    main = default_chart()
+    first = [item for item in CHARTS if item[0] == main]
+    return first + [
+        item for item in CHARTS
+        if item[0] in CHOSEN_CHARTS and item[0] != main
+    ]
+
+
 def tab_plots(parent, payload):
 
     data = payload["data"]
+    main = default_chart()
+
+    picker = tk.Frame(parent, bg=WHITE, highlightbackground=LINE,
+                      highlightthickness=1, padx=px(12), pady=px(10))
+    picker.pack(fill="x", padx=21, pady=(6, 0))
+
+    header = tk.Frame(picker, bg=WHITE)
+    header.pack(fill="x")
+
+    counter = tk.Label(header, font=(FONT, 12), bg=WHITE, fg=MUTED)
+    counter.pack(side="left")
+
+    options = tk.Frame(picker, bg=WHITE)
+    for i in range(5):
+        options.columnconfigure(i, weight=1, uniform="opt")
+    round_corners(picker)
 
     hold = new_holder(
         parent,
@@ -2529,19 +3047,9 @@ def tab_plots(parent, payload):
             uniform="ch"
         )
 
-    for i in range((len(CHARTS) + 1) // 2):
+    cards = {}
 
-        hold.rowconfigure(
-            i,
-            weight=1,
-            uniform="ch"
-        )
-
-    for i, (kind, title) in enumerate(CHARTS):
-
-        r = i // 2
-        c = 1 - (i % 2)
-
+    def build_card(kind, title):
         card = tk.Frame(
             hold,
             bg=WHITE,
@@ -2549,15 +3057,6 @@ def tab_plots(parent, payload):
             highlightthickness=1
         )
 
-        card.grid(
-            row=r,
-            column=c,
-            sticky="nsew",
-            padx=6,
-            pady=6
-        )
-
-        # دو برچسب جدا تا فارسی همیشه راست و انگلیسی چپ بماند
         persian, english = title.split(" (", 1)
         heading_row = tk.Frame(card, bg=WHITE)
         heading_row.pack(anchor="e", padx=10, pady=(8, 0))
@@ -2600,8 +3099,102 @@ def tab_plots(parent, payload):
 
         round_corners(card)
 
+        return card
 
-# ---------- تحلیل‌های تکمیلی ----------
+    def arrange():
+        for i, (kind, title) in enumerate(report_charts()):
+            if kind not in cards:
+                cards[kind] = build_card(kind, title)
+            cards[kind].grid(
+                row=i // 2, column=1 - (i % 2), sticky="nsew", padx=6, pady=6
+            )
+
+    optional = [item for item in CHARTS if item[0] != main]
+    opened = {"value": False}
+    menu_button = {}
+
+    def update_counter():
+        count = sum(kind in CHOSEN_CHARTS for kind, _ in optional)
+        counter.configure(text=f"تعداد انتخاب‌شده: {count}")
+
+    def draw_menu_button():
+        if "widget" in menu_button:
+            menu_button["widget"].destroy()
+        arrow = "▲" if opened["value"] else "▼"
+        menu_button["widget"] = make_button(
+            header, f"انتخاب نمودارها  {arrow}", VIOLET, toggle_menu,
+            width=220, height=42
+        )
+        menu_button["widget"].pack(side="right")
+
+    def toggle_menu():
+        opened["value"] = not opened["value"]
+        if opened["value"]:
+            options.pack(fill="x", pady=(px(10), 0))
+        else:
+            options.pack_forget()
+        header.after_idle(draw_menu_button)
+
+    def add_option(index, kind, title):
+        persian, english = title.split(" (", 1)
+        row = tk.Frame(options, highlightthickness=1, cursor="hand2",
+                       padx=px(8), pady=px(5))
+        row.grid(row=index // 5, column=4 - (index % 5), sticky="nsew",
+                 padx=px(3), pady=px(3))
+        mark = tk.Label(row, width=2, font=(FONT, 13, "bold"))
+        mark.pack(side="right")
+        names = tk.Frame(row)
+        names.pack(side="right", fill="x", expand=True)
+        first = tk.Label(names, text=persian, font=(FONT, 11, "bold"),
+                         wraplength=px(135), justify="right")
+        first.pack(anchor="e")
+        second = tk.Label(names, text=english.rstrip(")"), font=(FONT, 9),
+                          wraplength=px(135), justify="right")
+        second.pack(anchor="e")
+        guidance = tk.Label(names, text=f"مناسب: {CHART_SUITS[kind]}", font=(FONT, 8),
+                            wraplength=px(135), justify="right")
+        guidance.pack(anchor="e")
+        widgets = (row, mark, names, first, second, guidance)
+
+        def paint(hover=False):
+            active = kind in CHOSEN_CHARTS
+            bg = VIOLET if active else (PALE if hover else WHITE)
+            for w in widgets:
+                w.configure(bg=bg)
+            row.configure(highlightbackground=VIOLET if active or hover else LINE)
+            mark.configure(text="✓" if active else "○",
+                           fg=WHITE if active else MUTED)
+            first.configure(fg=WHITE if active else TXT)
+            second.configure(fg=WHITE if active else MUTED)
+            guidance.configure(fg="#C9CCF5" if active else "#9AA1BC")
+
+        def toggle(event=None):
+            if kind in CHOSEN_CHARTS:
+                CHOSEN_CHARTS.remove(kind)
+                card = cards.pop(kind, None)
+                if card is not None:
+                    close_figures(card)
+                    card.destroy()
+            else:
+                CHOSEN_CHARTS.add(kind)
+            arrange()
+            paint(True)
+            update_counter()
+
+        for w in widgets:
+            w.bind("<Button-1>", toggle)
+        row.bind("<Enter>", lambda e: paint(True))
+        row.bind("<Leave>", lambda e: paint())
+        paint()
+
+    for index, (kind, title) in enumerate(optional):
+        add_option(index, kind, title)
+
+    draw_menu_button()
+    update_counter()
+    arrange()
+
+
 
 def message_axes(ax, text):
     ax.axis("off")
@@ -2613,10 +3206,9 @@ def numeric_frame():
 
 
 def ordered_values(data):
-    """مقدارها به ترتیب ردیف‌ها (نه جمع دسته‌ها)"""
     frame = numeric_frame()
     if GROUPS is not None and frame is not None and frame.shape[1]:
-        return frame.sum(axis=1, min_count=1).dropna().to_numpy(dtype=float)
+        return frame.iloc[:, 0].dropna().to_numpy(dtype=float)
     return np.asarray(data, dtype=float)
 
 
@@ -2631,16 +3223,16 @@ def xy_data(data):
 
 
 def value_groups(data):
-    """دسته‌بندی بر اساس ستون دسته؛ اگر نبود، هر ستون عددی یک گروه است"""
     frame = numeric_frame()
     if frame is not None and frame.shape[1]:
         if TABLE[1] is not None:
-            values = frame.sum(axis=1, min_count=1)
+            values = frame.iloc[:, 0]
             keys = TABLE[1].astype("string").str.strip()
             valid = values.notna() & keys.notna() & (keys != "").fillna(False)
             groups = [(str(k), v.to_numpy(float))
                       for k, v in values[valid].groupby(keys[valid])]
-            groups.sort(key=lambda g: -g[1].sum())
+            names = [name for name, _ in groups]
+            groups = [groups[i] for i in group_order(names, [g[1].sum() for g in groups])]
             if groups:
                 return groups
         elif frame.shape[1] >= 2:
@@ -2706,7 +3298,6 @@ def window_size(n):
 
 
 def nearest(ax, event, x, y, reach=12):
-    """نزدیک‌ترین نقطه به موس (بر حسب پیکسل)"""
     if len(x) == 0:
         return None
     points = ax.transData.transform(np.column_stack([x, y]).astype(float))
@@ -2803,7 +3394,7 @@ def draw_new(ax, kind, data):
     elif kind == "histmodes":
         percent, density, cumulative = panels(ax, 3, 3)
         weights = np.full(len(data), 100 / len(data))
-        edges = np.histogram_bin_edges(data, bins="auto")
+        edges = hist_edges(data)
         for small, title, color, options in (
                 (percent, "Percent", BLUE, {"weights": weights}),
                 (density, "Density", VIOLET, {"density": True}),
@@ -2815,7 +3406,9 @@ def draw_new(ax, kind, data):
                 i = int(np.searchsorted(edges, event.xdata, side="right")) - 1
                 if not 0 <= i < len(heights):
                     return None
-                return f"{edges[i]:.4g} – {edges[i + 1]:.4g}\n{title}: {heights[i]:.4g}"
+                label = (class_labels(data, edges, chart=True)[i] if len(data) > GROUP_LIMIT
+                         else f"{edges[i]:.4g} – {edges[i + 1]:.4g}")
+                return f"{label}\n{title}: {heights[i]:.4g}"
 
             small.tip = tip
         return
@@ -2827,7 +3420,7 @@ def draw_new(ax, kind, data):
             return
         groups = groups[:6]
         names = [chart_text(name) for name, _ in groups]
-        functions = (("Count", len), ("Sum", np.sum), ("Mean", np.mean),
+        functions = (("Count", len), ("Sum", np.sum), ("Mean", lambda v: mk(v)[2]),
                      ("Min", np.min), ("Max", np.max))
         for small, (title, function) in zip(panels(ax, 5, 3), functions):
             small.bar(range(len(groups)), [function(v) for _, v in groups], color=BLUE)
@@ -2926,7 +3519,7 @@ def new_info(kind, data):
         return [(None, f"اندازه پنجره: {window_size(len(ordered_values(data)))}"),
                 (BLUE, "میانگین متحرک"), (GREEN, "میانگین تجمعی"), (RED, "میانگین نمایی")]
     if kind == "agg":
-        return [(None, f"{name}: تعداد {len(v)}، میانگین {np.mean(v):.4g}، میانه {np.median(v):.4g}")
+        return [(None, f"{name}: تعداد {len(v)}، میانگین {mk(v)[2]:.4g}، میانه {mk(v)[3]:.4g}")
                 for name, v in value_groups(data)[:6]]
     texts = {
         "ecdf": "ارتفاع منحنی: نسبت داده‌های کوچک‌تر یا مساوی هر مقدار",
@@ -2959,29 +3552,35 @@ TABS = [
 
 
 def rtl(value):
-    # علامت LRM نمی‌گذارد منفی به سمت دیگر عدد برود
     value = re.sub(r"(?<!\w)-(?=\d)", "\u200e-", str(value))
     if arabic_reshaper is not None and get_display is not None:
-        # متنی که حرف فارسی دارد همیشه راست‌به‌چپ چیده می‌شود
         base = "R" if re.search("[\u0600-\u06FF]", value) else None
         return get_display(arabic_reshaper.reshape(value), base_dir=base)
     return value
 
 
 def chart_info(kind, data, ax):
-    """سطرهای کادر توضیح کنار نمودار: (رنگ یا None، متن)"""
+    if not fits_data(kind):
+        return [(None, "این نمودار برای این داده کیفی تعریف نمی‌شود.")]
+
     if kind in NEW_KINDS:
         return new_info(kind, data)
 
     data = np.asarray(data, dtype=float)
+    raw = stat_data(data)
+    if kind in RAW_KINDS:
+        data = raw
     frame = TABLE[0] if TABLE is not None else None
     multi = frame is not None and frame.shape[1] >= 2
-    what = "جمع مقدار هر دسته" if GROUPS is not None else "مقدار داده‌ها"
-    q1, median, q3 = np.percentile(data, [25, 50, 75])
-    mean = data.mean()
+    what = "جمع مقدار هر دسته" if GROUPS is not None and kind not in RAW_KINDS else "مقدار داده‌ها"
+    q1, median, q3 = mp(data)[:3]
+    mean = mk(raw)[2]
     total = len(data)
     common = [(None, f"{what}؛ تعداد: {total}"),
-              (None, f"از {fmt(data.min())} تا {fmt(data.max())}")]
+              (None, f"از {fmt(mk(data)[0])} تا {fmt(mk(data)[1])}")]
+    if DATA_KIND == "کیفی":
+        what = "تعداد هر دسته"
+        common = [(None, f"تعداد داده‌ها: {total}؛ تعداد دسته‌ها: {len(GROUPS[1])}")]
     to_hex = matplotlib.colors.to_hex
 
     def legend():
@@ -3000,23 +3599,27 @@ def chart_info(kind, data, ax):
 
     if kind in ("bar", "pie"):
         if GROUPS is not None:
-            order = np.argsort(-GROUPS[2], kind="stable")
+            dated = kind == "bar" and is_date_names(GROUPS[1])
+            order = (group_order(GROUPS[1], GROUPS[2]) if dated
+                     else np.argsort(-GROUPS[2], kind="stable"))
             names = [str(GROUPS[1][i]) for i in order]
             counts = [GROUPS[2][i] for i in order]
-            limit = 15 if kind == "bar" else 10
+            limit = len(names) if dated else (15 if kind == "bar" else 10)
             if len(names) > limit:
                 names = names[:limit] + ["سایر"]
-                counts = counts[:limit] + [sum(counts[limit:])]
+                counts = counts[:limit] + [GROUPS[2][order[limit:]].sum()]
         else:
             values, counts = np.unique(data, return_counts=True)
             names = [fmt(v) for v in values]
-            if len(values) > (18 if kind == "bar" else 10):
+            if is_category_data(data):
+                names, counts = CLASSES["names"], CLASSES["counts"]
+            elif is_grouped(data) or len(values) > (18 if kind == "bar" else 10):
                 bounds, counts = make_classes(data)
                 names = class_labels(data, bounds)
         if kind == "bar":
             top = int(np.argmax(counts)) if len(counts) else 0
-            rows = [(None, "ارتفاع هر میله " + ("مقدار دسته" if GROUPS is not None else "فراوانی") + " را نشان می‌دهد.")]
-            if GROUPS is None and len(np.unique(data)) > 18:
+            rows = [(None, "ارتفاع هر میله " + ("مقدار دسته" if GROUPS is not None and DATA_KIND != "کیفی" else "فراوانی") + " را نشان می‌دهد.")]
+            if not is_category_data(data) and (is_grouped(data) or (GROUPS is None and len(np.unique(data)) > 18)):
                 return common + rows + [(None, "داده‌ها به بازه‌های پیوسته گروه‌بندی شده‌اند.")]
             return common + rows + [(None, f"بلندترین: {names[top]} ({fmt(counts[top])})")]
         wedges = [w for w in ax.patches if hasattr(w, "theta1")]
@@ -3028,7 +3631,7 @@ def chart_info(kind, data, ax):
         return [(None, "هر رنگ مربوط به:")] + rows
 
     spread = [(None, f"چارک اول: {fmt(q1)}، چارک سوم: {fmt(q3)}")]
-    centers = [(RED, f"میانگین: {fmt(mean)}"), (GREEN, f"میانه: {fmt(median)}")]
+    centers = [(RED, f"میانگین: {fmt(mean)}"), (GREEN, f"میانه: {fmt(mk(raw)[3])}")]
     if kind == "hist":
         return common + [("#A9C1F5", "ستون‌ها: فراوانی هر بازه")] + centers + (
             [(to_hex(ax.lines[0].get_color()), "منحنی نرمال برای مقایسه")]
@@ -3063,16 +3666,17 @@ def chart_info(kind, data, ax):
         return common + note + sorted(legend(), key=lambda row: row[1])
     if kind in ("line", "area"):
         rows = legend()
-        text = "تغییر مقدارها به ترتیب مشاهده‌ها" if GROUPS is None else "مقدار دسته‌ها از بزرگ به کوچک"
+        text = "تغییر مقدارها به ترتیب مشاهده‌ها" if GROUPS is None else ("مقدار دسته‌ها به ترتیب تاریخ" if is_date_names(GROUPS[1])
+                                                     else "مقدار دسته‌ها از بزرگ به کوچک")
         return common + [(None, text)] + (rows or [(BLUE, what)])
     if kind == "dot":
         text = "هر نقطه یک دسته" if GROUPS is not None else "نقطه‌های روی هم: تکرار یک مقدار"
-        return common + [(BLUE, text)] + centers[:1]
+        return common + [(BLUE, text)] + ([] if DATA_KIND == "کیفی" else centers[:1])
     size = "اندازه حباب: قدر مطلق ستون آخر (تا ستون سوم)" if multi else "اندازه و ارتفاع حباب: فراوانی مقدار"
     return common + [(BLUE, size)]
 
 
-def export_pdf(data, parent):
+def write_report(data, parent, output_path):
     if data is None:
         messagebox.showwarning(
             "گزارش PDF",
@@ -3097,17 +3701,6 @@ def export_pdf(data, parent):
             "برای نمایش صحیح فارسی در PDF، این دستور را در ترمینال اجرا کنید:\n\npip install arabic-reshaper python-bidi",
             parent=parent
         )
-        return
-
-    output_path = filedialog.asksaveasfilename(
-        parent=parent,
-        title="ذخیره گزارش آماری",
-        defaultextension=".pdf",
-        filetypes=[("PDF", "*.pdf")],
-        initialfile="Statistics_Report.pdf"
-    )
-
-    if not output_path:
         return
 
     font_candidates = [
@@ -3205,7 +3798,6 @@ def export_pdf(data, parent):
             return Paragraph(escape(shaped), style)
 
         def wrapped(text, width, style):
-            # خط‌شکنی پیش از راست‌به‌چپ کردن انجام می‌شود تا ترتیب سطرها به هم نریزد
             lines = [""]
             for word in str(text).split():
                 trial = f"{lines[-1]} {word}".strip()
@@ -3285,7 +3877,8 @@ def export_pdf(data, parent):
             canvas.drawRightString(A4[0] - 1.7 * cm, 0.9 * cm, page_text)
             canvas.restoreState()
 
-        min1, max1, mean1, median1, mode1, trimmed_mean = mk(data)
+        raw = stat_data(data)
+        min1, max1, mean1, median1, mode1, trimmed_mean = mk(raw)
         (
             var_population,
             var_sample,
@@ -3297,10 +3890,10 @@ def export_pdf(data, parent):
             iqr,
             cv_population,
             cv_sample
-        ) = vp(data)
+        ) = vp(raw)
 
-        q1, q2, q3, deciles = mp(data)
-        shape = describe_shape(data)
+        q1, q2, q3, deciles = mp(raw)
+        shape = describe_shape(raw)
 
         story = []
 
@@ -3312,121 +3905,150 @@ def export_pdf(data, parent):
             Spacer(1, 1.2 * cm),
             para(f"تاریخ تهیه گزارش: {datetime.now().strftime('%Y/%m/%d - %H:%M')}", subtitle_style),
             Spacer(1, 0.5 * cm),
-            para(f"تعداد مشاهدات: {len(data)}", subtitle_style),
+            para(f"تعداد مشاهدات: {len(raw)}", subtitle_style),
             Spacer(1, 0.3 * cm),
-            para(f"تعداد مقادیر متمایز: {len(np.unique(data))}", subtitle_style),
+            para(f"تعداد مقادیر متمایز: {len(np.unique(raw))}", subtitle_style),
             Spacer(1, 0.3 * cm),
             *([para(SOURCE, subtitle_style)] if SOURCE else []),
+            wrapped(DATA_TYPE, 15 * cm, subtitle_style),
             PageBreak()
         ])
 
-        story.extend(section("۱. معرفی مجموعه داده و شاخص‌های مرکزی"))
-        story.append(para(
-            f"این گزارش بر اساس {len(data)} مشاهده عددی تهیه شده است. "
-            f"کمترین مقدار داده‌ها {fmt(min1)} و بیشترین مقدار آن‌ها {fmt(max1)} است."
-        ))
-        if SOURCE:
-            story.append(para(SOURCE))
-        story.append(Spacer(1, 8))
-        story.append(make_table(
-            ["شاخص", "مقدار"],
-            [
-                ("تعداد مشاهدات", str(len(data))),
-                ("کمترین مقدار", fmt(min1)),
-                ("بیشترین مقدار", fmt(max1)),
-                ("میانگین", fmt(mean1)),
-                ("میانه", fmt(median1)),
-                ("مد", mode_text(mode1)),
-                ("میانگین تعدیل‌شده ۵٪", fmt(trimmed_mean))
-            ],
-            [8 * cm, 8 * cm]
-        ))
+        if DATA_KIND == "کیفی":
+            names, counts = GROUPS[1], GROUPS[2]
+            top = counts.max()
+            modes = "، ".join(str(n) for n, c in zip(names, counts) if c == top)
+            if len(names) > 1 and np.all(counts == top):
+                modes = "مد نداریم"
 
-        story.extend(section("۲. جدول توزیع فراوانی"))
-        grouped = len(data) > 30
-        frequency = class_rows(data) if grouped else frequency_rows(data)
-        story.append(make_table(
-            [
-                "طبقه" if grouped else (GROUPS[0] if GROUPS else "مقدار"),
-                "فراوانی مطلق",
-                "فراوانی نسبی",
-                "فراوانی تجمعی",
-                "فراوانی نسبی تجمعی"
-            ],
-            frequency,
-            [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 5.2 * cm]
-        ))
-
-        story.extend(section("۳. شاخص‌های پراکندگی"))
-        story.append(make_table(
-            ["شاخص", "مقدار"],
-            [
-                ("واریانس جامعه", fmt(var_population)),
-                ("واریانس نمونه", fmt(var_sample)),
-                ("انحراف معیار جامعه", fmt(std_population)),
-                ("انحراف معیار نمونه", fmt(std_sample)),
-                ("دامنه تغییرات", fmt(data_range)),
-                ("دامنه میان‌چارکی (IQR)", fmt(iqr)),
-                ("ضریب تغییرات جامعه", fmt(cv_population) + ("٪" if cv_population is not None else "")),
-                ("ضریب تغییرات نمونه", fmt(cv_sample) + ("٪" if cv_sample is not None else ""))
-            ],
-            [8 * cm, 8 * cm]
-        ))
-
-        story.extend(section("۴. چارک‌ها"))
-        story.append(make_table(
-            ["چارک", "مقدار"],
-            [
-                ("چارک اول (Q1)", fmt(q1)),
-                ("چارک دوم (Q2)", fmt(q2)),
-                ("چارک سوم (Q3)", fmt(q3))
-            ],
-            [8 * cm, 8 * cm]
-        ))
-
-        story.extend(section("۵. دهک‌ها"))
-        story.append(make_table(
-            ["دهک", "مقدار"],
-            [
-                (f"دهک {index + 1}", fmt(value))
-                for index, value in enumerate(deciles)
-            ],
-            [8 * cm, 8 * cm]
-        ))
-
-        story.extend(section("۶. تحلیل شکل توزیع"))
-        if shape is None:
-            story.append(para(
-                "تمام داده‌ها برابر هستند؛ بنابراین چولگی و کشیدگی قابل محاسبه نیست."
+            story.extend(section("۱. خلاصه داده‌های کیفی"))
+            story.append(make_table(
+                ["شاخص", "مقدار"],
+                [("تعداد مشاهدات", str(len(data))),
+                 ("تعداد دسته‌ها", str(len(names))),
+                 ("مد", modes)],
+                [8 * cm, 8 * cm]
             ))
+            story.extend(section("۲. جدول توزیع فراوانی"))
+            story.append(make_table(
+                [GROUPS[0], "فراوانی مطلق", "فراوانی نسبی",
+                 "فراوانی تجمعی", "فراوانی نسبی تجمعی"],
+                table_rows(data),
+                [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 5.2 * cm]
+            ))
+
         else:
-            skew, kurt, excess, skew_text, kurt_text, interpretation, normal = shape
+            story.extend(section("۱. معرفی مجموعه داده و شاخص‌های مرکزی"))
+            story.append(para(
+                f"این گزارش بر اساس {len(raw)} مشاهده عددی تهیه شده است. "
+                + (f"شاخص‌ها بر اساس دسته‌بندی استرجز و از {fmt(min1)} تا {fmt(max1)} محاسبه شده‌اند."
+                 if use_classes(raw) and CLASSES is None else
+                 f"کمترین مقدار داده‌ها {fmt(min1)} و بیشترین مقدار آن‌ها {fmt(max1)} است.")
+            ))
+            if SOURCE:
+                story.append(para(SOURCE))
+            story.append(wrapped(DATA_TYPE, 15 * cm, normal_style))
+            story.append(Spacer(1, 8))
             story.append(make_table(
                 ["شاخص", "مقدار"],
                 [
-                    ("چولگی", fmt(skew)),
-                    ("کشیدگی", fmt(kurt)),
-                    ("کشیدگی اضافی", fmt(excess)),
-                    ("وضعیت تقریبی", "مشابه توزیع نرمال" if normal else "متفاوت از توزیع نرمال")
+                    ("تعداد مشاهدات", str(len(raw))),
+                    ("حد پایین گروه اول" if use_classes(raw) and CLASSES is None else "کمترین مقدار", fmt(min1)),
+                    ("حد بالای گروه آخر" if use_classes(raw) and CLASSES is None else "بیشترین مقدار", fmt(max1)),
+                    ("میانگین", fmt(mean1)),
+                    ("میانه", fmt(median1)),
+                    ("مد", mode_text(mode1)),
+                    ("میانگین تعدیل‌شده ۵٪", fmt(trimmed_mean))
                 ],
                 [8 * cm, 8 * cm]
             ))
-            story.append(Spacer(1, 8))
-            story.append(para(skew_text))
-            story.append(para(kurt_text))
-            story.append(para(interpretation))
+
+            story.extend(section("۲. جدول توزیع فراوانی"))
+            frequency = table_rows(data)
+            class_widths = [3.4 * cm, 2.6 * cm, 2.4 * cm, 2.4 * cm, 2.2 * cm, 4.0 * cm]
+            story.append(make_table(
+                list(table_headers(data)),
+                frequency,
+                {5: [3.0 * cm, 2.6 * cm, 2.6 * cm, 3.0 * cm, 5.2 * cm], 6: class_widths,
+                 8: [w * cm for w in (2.9, 2.1, 2.0, 1.9, 1.8, 1.8, 1.8, 3.2)]}[len(table_headers(data))]
+            ))
+
+            if has_extra_classes(data):
+                story.append(Spacer(1, 8))
+                story.append(make_table(list(CLASS_HEADERS), class_table(data), class_widths))
+            
+            story.extend(section("۳. شاخص‌های پراکندگی"))
+            story.append(make_table(
+                ["شاخص", "مقدار"],
+                [
+                    ("واریانس جامعه", fmt(var_population)),
+                    ("واریانس نمونه", fmt(var_sample)),
+                    ("انحراف معیار جامعه", fmt(std_population)),
+                    ("انحراف معیار نمونه", fmt(std_sample)),
+                    ("دامنه تغییرات", fmt(data_range)),
+                    ("دامنه میان‌چارکی (IQR)", fmt(iqr)),
+                    ("ضریب تغییرات جامعه", fmt(cv_population) + ("٪" if cv_population is not None else "")),
+                    ("ضریب تغییرات نمونه", fmt(cv_sample) + ("٪" if cv_sample is not None else ""))
+                ],
+                [8 * cm, 8 * cm]
+            ))
+
+            story.extend(section("۴. چارک‌ها"))
+            story.append(make_table(
+                ["چارک", "مقدار"],
+                [
+                    ("چارک اول (Q1)", fmt(q1)),
+                    ("چارک دوم (Q2)", fmt(q2)),
+                    ("چارک سوم (Q3)", fmt(q3))
+                ],
+                [8 * cm, 8 * cm]
+            ))
+
+            story.extend(section("۵. دهک‌ها"))
+            story.append(make_table(
+                ["دهک", "مقدار"],
+                [
+                    (f"دهک {index + 1}", fmt(value))
+                    for index, value in enumerate(deciles)
+                ],
+                [8 * cm, 8 * cm]
+            ))
+
+            story.extend(section("۶. تحلیل شکل توزیع"))
+            if shape is None:
+                story.append(para(
+                    "تمام داده‌ها یا نقطه‌های میانی دسته‌ها برابر هستند؛ بنابراین چولگی و کشیدگی قابل محاسبه نیست."
+                ))
+            else:
+                skew, kurt, excess, skew_text, kurt_text, interpretation, normal = shape
+                story.append(make_table(
+                    ["شاخص", "مقدار"],
+                    [
+                        ("چولگی", fmt(skew)),
+                        ("کشیدگی", fmt(kurt)),
+                        ("کشیدگی اضافی", fmt(excess)),
+                        ("وضعیت تقریبی", "مشابه توزیع نرمال" if normal else "متفاوت از توزیع نرمال")
+                    ],
+                    [8 * cm, 8 * cm]
+                ))
+                story.append(Spacer(1, 8))
+                story.append(para(skew_text))
+                story.append(para(kurt_text))
+                story.append(para(interpretation))
 
         story.append(PageBreak())
-        story.extend(section("۷. نمودارهای آماری"))
+        story.extend(section("۳. نمودارهای آماری" if DATA_KIND == "کیفی" else "۷. نمودارهای آماری"))
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            for index, (kind, chart_title) in enumerate(CHARTS):
+            for index, (kind, chart_title) in enumerate(report_charts()):
                 if index > 0 and index % 2 == 0:
                     story.append(PageBreak())
 
                 fig, ax = plt.subplots(figsize=(6.6, 4.6), dpi=150)
                 fig.patch.set_facecolor("white")
                 draw_charts(ax, kind, data)
+                if kind == "pie" and ax.get_legend() is not None:
+                    ax.get_legend().remove()
                 info = chart_info(kind, data, ax)
                 fig.tight_layout()
 
@@ -3469,11 +4091,7 @@ def export_pdf(data, parent):
                 onLaterPages=footer
             )
 
-        messagebox.showinfo(
-            "گزارش آماده شد",
-            f"گزارش PDF با موفقیت ذخیره شد:\n{output_path}",
-            parent=parent
-        )
+        return True
 
     except Exception as error:
         messagebox.showerror(
@@ -3483,8 +4101,112 @@ def export_pdf(data, parent):
         )
 
 
+def choose_report_columns(parent):
+    dialog = tk.Toplevel(parent, bg=BG)
+    dialog.withdraw()
+    dialog.title("محتوای گزارش")
+    dialog.resizable(False, False)
+    dialog.transient(parent)
+
+    body = tk.Frame(dialog, bg=BG, padx=px(22), pady=px(18))
+    body.pack(fill="both", expand=True)
+    tk.Label(body, text="خروجی از کدام ستون مقدار می‌خواهید؟",
+             font=(FONT, 15, "bold"), bg=BG, fg=TXT).pack(anchor="e")
+    tk.Label(body, text="برای هر ستون یک فایل PDF جداگانه ساخته می‌شود.",
+             font=(FONT, 11), bg=BG, fg=MUTED).pack(anchor="e", pady=(0, px(10)))
+
+    result = []
+
+    def choose(indexes):
+        result.extend(indexes)
+        dialog.destroy()
+
+    holder = ScrollableFrame(body)
+    holder.canvas.configure(width=px(380), height=px(min(len(DATASETS), 6) * 48))
+    holder.pack(fill="both")
+
+    for i, item in enumerate(DATASETS):
+        make_button(holder.inner, item["name"], WHITE, lambda x=i: choose([x]),
+                    width=360, height=40, text_color=TXT, border=LINE).pack(pady=px(4))
+
+    buttons = tk.Frame(body, bg=BG)
+    buttons.pack(pady=(px(14), 0))
+    make_button(buttons, "همه ستون‌ها", VIOLET,
+                lambda: choose(range(len(DATASETS))), width=170, height=44
+                ).pack(side="right", padx=px(6))
+    make_button(buttons, "انصراف", WHITE, dialog.destroy, width=120, height=44,
+                text_color=MUTED, border=LINE).pack(side="right", padx=px(6))
+
+    dialog.bind("<Escape>", lambda e: dialog.destroy())
+    dialog.update_idletasks()
+    x = parent.winfo_rootx() + (parent.winfo_width() - dialog.winfo_reqwidth()) // 2
+    y = parent.winfo_rooty() + (parent.winfo_height() - dialog.winfo_reqheight()) // 2
+    dialog.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+    dialog.deiconify()
+    dialog.wait_visibility()
+    dialog.grab_set()
+    parent.wait_window(dialog)
+
+    return result
+
+
+def column_report_path(base, column):
+    stem, extension = os.path.splitext(base)
+    safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", str(column)).strip(" .")[:60] or "column"
+    path = f"{stem}_{safe}{extension}"
+    number = 2
+    while os.path.exists(path):
+        path = f"{stem}_{safe}_{number}{extension}"
+        number += 1
+    return path
+
+
+def export_pdf(data, parent):
+    if data is None:
+        messagebox.showwarning("گزارش PDF", "ابتدا داده‌ها را تحلیل کنید.", parent=parent)
+        return
+
+    chosen = [ACTIVE]
+
+    if len(DATASETS) > 1:
+        chosen = choose_report_columns(parent)
+        if not chosen:
+            return
+
+    output_path = filedialog.asksaveasfilename(
+        parent=parent,
+        title="ذخیره گزارش آماری",
+        defaultextension=".pdf",
+        filetypes=[("PDF", "*.pdf")],
+        initialfile="Statistics_Report.pdf"
+    )
+
+    if not output_path:
+        return
+
+    previous = ACTIVE
+    saved = []
+
+    try:
+        for index in chosen:
+            values = activate(index)
+            path = (column_report_path(output_path, DATASETS[index]["name"])
+                    if len(chosen) > 1 else output_path)
+            if not write_report(values, parent, path):
+                break
+            saved.append(path)
+    finally:
+        activate(previous)
+
+    if saved:
+        messagebox.showinfo(
+            "گزارش آماده شد",
+            "گزارش PDF با موفقیت ذخیره شد:\n" + "\n".join(saved),
+            parent=parent
+        )
+
+
 def fix_shortcuts(event):
-    # با کیبورد فارسی نام کلید عوض می‌شود، پس از کد کلید استفاده می‌کنیم
     if event.keysym.lower() in ("a", "c", "v", "x", "z"):
         return None
     action = {65: "<<SelectAll>>", 67: "<<Copy>>", 86: "<<Paste>>",
@@ -3496,7 +4218,6 @@ def fix_shortcuts(event):
 
 
 def enable_touch_scroll(win):
-    # کشیدن انگشت روی صفحه، محتوای قابل اسکرول را جابه‌جا می‌کند
     drag = {}
 
     def start(event):
@@ -3630,6 +4351,7 @@ def run_app():
 
     input_widgets = {}
 
+
     def show_page(page):
 
         for p in (
@@ -3682,23 +4404,26 @@ def run_app():
 
     def get_data():
 
-        global GROUPS, TABLE, SOURCE
+        global GROUPS
         source_text = ""
+        file_items = None
 
         groups = None
 
         source = None
 
-        selected = mode.get()
+        selected_mode = selected = mode.get()
 
         if selected == "manual":
-
-            nums = vk(
-                input_widgets["entry"].get(
-                    "1.0",
-                    "end"
-                ).strip()
-            )
+            manual_text = input_widgets["entry"].get("1.0", "end").strip()
+            try:
+                nums = vk(manual_text)
+                GROUPS = None
+            except ValueError:
+                categories = vk_qualitative(manual_text)
+                labels, counts = np.unique(np.asarray(categories, dtype=str), return_counts=True)
+                GROUPS = ("دسته", labels.tolist(), counts.astype(float))
+                nums = np.repeat(np.arange(len(labels), dtype=float), counts.astype(int))
 
         elif selected == "random":
 
@@ -3721,58 +4446,105 @@ def run_app():
             )
 
             names = list(numeric)
-            choice = ([], names)
-
-            if len(table.columns) > 1:
-                choice = choose_columns(win, list(table.columns), names)
+            choice = choose_columns(win, table, names)
 
             if choice is None:
                 return None
 
-            categories, selected = choice if len(table.columns) > 1 else ([], names)
+            categories, selected = choice
 
-            source = (
-                table[selected].apply(pd.to_numeric, errors="coerce"),
-                table[categories[0]] if categories else None
-            )
+            frame = table[selected].apply(pd.to_numeric, errors="coerce")
+            category = None
 
             if categories:
-                labels, nums = group_totals(table, categories, selected)
-                groups = (" / ".join(categories), labels, nums)
-
-            elif selected:
-                nums = np.concatenate(
-                    [numeric[name] for name in selected]
+                keys = [
+                    table[c].astype("string").str.strip()
+                    .str.translate(ARABIC_LETTERS).replace("", pd.NA)
+                    for c in categories
+                ]
+                category = (
+                    keys[0].str.cat(keys[1:], sep=" / ") if len(keys) > 1
+                    else keys[0]
                 )
 
+            if not selected and not categories:
+                raise ValueError("در فایل انتخاب‌شده ستون عددی پیدا نشد.")
+
+            file_items = []
+
+            for column in selected or [None]:
+                column_groups = None
+
+                if categories and not column:
+                    labels, values = group_totals(table, categories, [])
+                    column_groups = (" / ".join(categories), labels, values)
+                elif not categories:
+                    values = numeric[column]
+
+                classes = None
+
+                if categories and column:
+                    # هر دسته کاربر یک گروه است؛ تعداد اعضا، کمترین و بیشترین آن
+                    numbers = frame[column]
+                    valid = numbers.notna() & category.notna()
+                    classes = category_classes(
+                        numbers[valid].astype(float), category[valid].astype(str),
+                        " / ".join(categories)
+                    )
+                    values = classes["data"]
+                    column_groups = None
+
+                ordered = ([column] if column else []) + [c for c in selected if c != column]
+
+                file_items.append({
+                    "name": column,
+                    "data": values,
+                    "groups": column_groups,
+                    "table": (frame[ordered], category),
+                    "raw": numeric[column] if column and not categories else None,
+                    "classes": classes,
+                    "source": (
+                        f"ستون مقدار: {column}"
+                        + (f" — شاخص‌ها بر اساس دسته‌بندی {' / '.join(categories)}" if categories else "")
+                    ) if column else ""
+                })
+
+        if file_items is None:
+            items = [{
+                "name": None, "data": nums, "table": None, "source": source_text,
+                "groups": GROUPS if selected_mode == "manual" else None
+            }]
+        else:
+            items = file_items
+
+        for item in items:
+            values = np.asarray(item["data"], dtype=float)
+            prefix = f"ستون «{item['name']}»: " if item["name"] else ""
+
+            if not np.all(np.isfinite(values)):
+                raise ValueError(prefix + "داده‌ها دارای مقادیر نامعتبر NaN یا Inf هستند.")
+
+            if len(values) < 2:
+                raise ValueError(prefix + "حداقل دو داده عددی معتبر لازم است.")
+
+            if selected_mode == "manual" and item["groups"] is not None:
+                kind = "کیفی"
+            elif selected_mode == "random":
+                kind = "گسسته" if name in DISCRETE_DISTRIBUTIONS else "پیوسته"
+            elif item["name"] and item["groups"] is None:
+                kind = detect_type(item["table"][0][item["name"]])
+            elif item["groups"] is not None and not item["name"]:
+                kind = "گسسته"
             else:
-                raise ValueError(
-                    "در فایل انتخاب‌شده ستون عددی پیدا نشد."
-                )
+                kind = detect_type(values)
 
-        nums = np.asarray(
-            nums,
-            dtype=float
-        )
+            item["data"] = values
+            item["kind"] = kind
 
-        if not np.all(np.isfinite(nums)):
+        DATASETS[:] = items
+        CHOSEN_CHARTS.clear()
 
-            raise ValueError(
-                "داده‌ها دارای مقادیر نامعتبر NaN یا Inf هستند."
-            )
-
-        if len(nums) < 2:
-
-            raise ValueError(
-                "حداقل دو داده عددی معتبر وارد کنید."
-            )
-
-
-        GROUPS = groups
-        TABLE = source
-        SOURCE = source_text
-
-        return nums
+        return activate(0)
 
     # دیتاها ذخیره می‌شن و بعد صفحه نتایج باز میشه
     def show_results(data, came_from):
@@ -3993,6 +4765,7 @@ def run_app():
             side="right"
         )
 
+
         area = tk.Frame(
             hold,
             bg=WHITE,
@@ -4027,7 +4800,7 @@ def run_app():
 
             tk.Label(
                 area,
-                text="هر عدد را با فاصله یا ویرگول از عدد بعدی جدا کنید.",
+                text="عدد یا متن را با فاصله، ویرگول یا خط جدید جدا کنید. هزارگان را بدون ویرگول بنویسید (1200).",
                 font=(FONT, 13),
                 bg=WHITE,
                 fg=MUTED
@@ -4245,35 +5018,17 @@ def run_app():
             #با تغییر متن تعداد عدد ها بروز میشن
             def update_count(event=None):
 
-                text = entry.get(
-                    "1.0",
-                    "end"
-                ).replace(",", " ")
+                text = entry.get("1.0", "end")
 
                 try:
-
-                    nums = [
-                        float(x)
-                        for x in text.split()
-                    ]
-
+                    nums = [float(x) for x in text.replace("،", " ").replace(",", " ").split()]
                     if not np.all(np.isfinite(nums)):
-
-                        count_var.set(
-                            "تعداد داده‌ها: دارای مقدار نامعتبر"
-                        )
-
+                        count_var.set("تعداد داده‌ها: دارای مقدار نامعتبر")
                     else:
-
-                        count_var.set(
-                            f"تعداد داده‌ها: {len(nums)}"
-                        )
-
+                        count_var.set(f"تعداد داده‌ها: {len(nums)}")
                 except ValueError:
-
-                    count_var.set(
-                        "تعداد داده‌ها: نامعتبر"
-                    )
+                    values = [x.strip() for line in text.replace("،", ",").splitlines() for x in line.split(",")]
+                    count_var.set(f"تعداد داده‌ها: {sum(bool(x) for x in values)}")
 
             entry.bind(
                 "<KeyRelease>",
@@ -4360,7 +5115,6 @@ def run_app():
                 bd=0, relief="flat", cursor="hand2", highlightthickness=1,
                 highlightbackground=LINE, highlightcolor=LINE, pady=6
             )
-            # فلش کوچک سمت چپ کادر
             tk.Label(selector, text="▾", font=(FONT, 12), bg=WHITE, fg=BLUE
                      ).place(x=px(10), rely=0.5, anchor="w")
             menu = tk.Menu(
@@ -4588,7 +5342,53 @@ def run_app():
 
     built_tabs = set()
 
+    column_bar = tk.Frame(body, bg=BG)
+    current_tab = {"index": 0}
+
+    def change_column(index):
+        if index == ACTIVE:
+            return
+        data_state["data"] = activate(index)
+        fill_tabs(current_tab["index"])
+
+    def draw_column_bar():
+        for w in column_bar.winfo_children():
+            w.destroy()
+
+        if len(DATASETS) < 2:
+            column_bar.pack_forget()
+            return
+
+        column_bar.pack(fill="x", pady=(10, 0), before=content_area)
+
+        tk.Label(column_bar, text="ستون مقدار:", font=(FONT, 12, "bold"),
+                 bg=BG, fg=MUTED).pack(side="right", padx=(0, px(8)))
+
+        names = [item["name"] for item in DATASETS]
+        measure = tkfont.Font(family=FONT, size=13, weight="bold").measure
+        widths = [max(px(80), measure(n) + px(28)) for n in names]
+
+        if sum(widths) + len(names) * px(6) <= px(800):
+            for i, (title, width) in enumerate(zip(names, widths)):
+                active = i == ACTIVE
+                make_button(
+                    column_bar, title, VIOLET if active else WHITE,
+                    lambda x=i: column_bar.after_idle(change_column, x),
+                    width=width / SCALE, height=34,
+                    text_color=WHITE if active else MUTED,
+                    border=None if active else LINE
+                ).pack(side="right", padx=px(3))
+        else:
+            box = ttk.Combobox(column_bar, values=names, state="readonly",
+                               justify="right", font=(FONT, 12), width=30)
+            box.current(ACTIVE)
+            box.pack(side="right")
+            box.bind("<<ComboboxSelected>>",
+                     lambda e: column_bar.after_idle(change_column, box.current()))
+
     def select_tab(index):
+
+        current_tab["index"] = index
 
         if index not in built_tabs:
             # برای هر تب یه تابع مخصوص هست که از طریق پیلود دیتا ها بهش میرسن
@@ -4650,7 +5450,9 @@ def run_app():
         tab_buttons.append(button)
 
     #ساختن دوبارخ تب ها با محتوا جدید
-    def fill_tabs():
+    def fill_tabs(index=0):
+
+        draw_column_bar()
 
         built_tabs.clear()
 
@@ -4661,7 +5463,7 @@ def run_app():
             for w in fr.inner.winfo_children():
                 w.destroy()
 
-        select_tab(0)
+        select_tab(index)
 
     def on_enter(event=None):
         if input_page.winfo_ismapped():
